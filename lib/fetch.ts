@@ -48,6 +48,35 @@ function parseVideo(v: any): VideoRow | null {
 	return { id, title, duration, views, published };
 }
 
+export interface ResolvedChannel {
+	channelId: string;
+	channelTitle: string;
+}
+
+/** Resolve a channel name/handle/id to its canonical UC... id and title. */
+export async function resolveChannelId(channelArg: string): Promise<ResolvedChannel> {
+	const yt = await createInnertube();
+	const channel = await resolveChannel(yt, channelArg);
+	const channelId: string | undefined = CHANNEL_ID_RE.test(channelArg)
+		? channelArg
+		: channel.channelId ?? channel.header?.id ?? channel.metadata?.external_id;
+	if (!channelId) {
+		throw new Error(`Could not resolve a channel id for "${channelArg}"`);
+	}
+	return {
+		channelId,
+		channelTitle: channel.metadata?.title ?? '',
+	};
+}
+
+function createInnertube(): Promise<Innertube> {
+	// Wrap fetch in an arrow so `this` stays bound (workerd throws
+	// "Illegal invocation" when youtubei.js calls its stored fetch reference)
+	return Innertube.create({
+		fetch: (input: any, init?: any) => fetch(input, init),
+	});
+}
+
 /** Resolve a channel id or @handle/name to an Innertube Channel. */
 async function resolveChannel(yt: Innertube, arg: string): Promise<any> {
 	if (CHANNEL_ID_RE.test(arg)) {
@@ -69,11 +98,7 @@ async function resolveChannel(yt: Innertube, arg: string): Promise<any> {
  * @param pages number of result pages to fetch (~30 videos per page)
  */
 export async function fetchChannelVideos(channelArg: string, pages = 1): Promise<ChannelVideos> {
-	// Wrap fetch in an arrow so `this` stays bound (workerd throws
-	// "Illegal invocation" when youtubei.js calls its stored fetch reference)
-	const yt = await Innertube.create({
-		fetch: (input: any, init?: any) => fetch(input, init),
-	});
+	const yt = await createInnertube();
 	const channel = await resolveChannel(yt, channelArg);
 
 	const channelId: string = CHANNEL_ID_RE.test(channelArg)

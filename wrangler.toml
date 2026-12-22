@@ -20,5 +20,5 @@ binding = "AI"
 crons = ["0 6 * * *"]
 
 [vars]
-YOUTUBE_CHANNEL = "Dreambound"
+YOUTUBE_CHANNEL = "UCo9OXAWEwN6nnX5c3hL0OaA"
 YOUTUBE_PAGES = "1"

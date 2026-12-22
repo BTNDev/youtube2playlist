@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "auth": "tsx --env-file=.env auth.ts",
     "fetch": "tsx fetch-videos.ts",
+    "channel:set": "tsx scripts/set-channel.ts",
     "test": "node --import tsx --test test-match.ts",
     "debug:match": "tsx --env-file=.env scripts/debug-match.ts",
     "local": "tsx --env-file=.env scripts/run-local.ts",

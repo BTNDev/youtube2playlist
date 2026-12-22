@@ -19,6 +19,7 @@ See [SETUP.md](SETUP.md) for the full local and deployment guide.
 - `npm test` — run the matching tests with Node's test runner.
 - `npm run auth` — one-time Spotify OAuth login.
 - `npm run fetch -- <channel-id> [pages]` — inspect fetched channel videos.
+- `npm run channel:set -- <channel-name|@handle|UC...>` — resolve a channel and save its ID as `YOUTUBE_CHANNEL` in `.env`.
 - `npm run worker:dev` — run the Cloudflare Worker locally.
 - `npm run worker:deploy` — deploy the Worker.
 
