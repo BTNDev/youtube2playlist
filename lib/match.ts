@@ -52,7 +52,11 @@ export function cleanTitle(rawTitle: string): string {
 		return REMOVED_BRACKET_WORDS.test(bracket) || /\d{3,4}p|[34]k|hd|hq/i.test(bracket) ? '' : bracket;
 	});
 
-	// Remove ft/feat parts in parens that were kept, or at the end: "Song ft. X"
+	// Remove bracketed featuring credits that were kept above:
+	// "Song (feat. Artist)" → "Song"
+	t = t.replace(/\s*[([{]\s*(?:ft|feat|featuring|w\/|with)\.?\s+[^)\]}]*[)\]}]/gi, '');
+
+	// Remove unbracketed featuring credits: "Song feat. Artist" → "Song"
 	t = t.replace(/\s+(?:ft|feat|featuring|w\/|with)\.?\s+.*$/i, '');
 
 	// Remove pipe-separated noise segments: "Song | Official Audio"
@@ -93,14 +97,36 @@ function tokenize(s: string): Set<string> {
 	return new Set(normalizeForCompare(s).split(' ').filter((w) => w.length > 1));
 }
 
-/** Jaccard-style token overlap, 0..1 */
+/** Jaccard-style token overlap, 0..1. Near-identical tokens count as equal
+ * so small title/track spelling differences (Dependence/Dependance) do not
+ * cause false negatives. */
 function tokenScore(a: string, b: string): number {
-	const ta = tokenize(a);
-	const tb = tokenize(b);
-	if (ta.size === 0 || tb.size === 0) return 0;
+	const ta = [...tokenize(a)];
+	const tb = [...tokenize(b)];
+	if (ta.length === 0 || tb.length === 0) return 0;
+
+	const [small, large] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+	const used = new Set<number>();
 	let common = 0;
-	for (const w of ta) if (tb.has(w)) common++;
-	return common / Math.min(ta.size, tb.size);
+
+	for (const token of small) {
+		let bestScore = 0;
+		let bestIndex = -1;
+		for (let i = 0; i < large.length; i++) {
+			if (used.has(i)) continue;
+			const score = levenshteinScore(token, large[i]);
+			if (score > bestScore) {
+				bestScore = score;
+				bestIndex = i;
+			}
+		}
+		if (bestScore >= 0.8 && bestIndex >= 0) {
+			used.add(bestIndex);
+			common++;
+		}
+	}
+
+	return common / Math.min(ta.length, tb.length);
 }
 
 /** Levenshtein distance normalized to 0..1 similarity. Small strings only. */

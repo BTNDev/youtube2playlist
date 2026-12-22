@@ -10,7 +10,9 @@
     "dev": "tsx index.ts",
     "auth": "tsx --env-file=.env auth.ts",
     "fetch": "tsx fetch-videos.ts",
-    "test": "tsx test-match.ts",
+    "test": "node --import tsx --test test-match.ts",
+    "debug:match": "tsx --env-file=.env scripts/debug-match.ts",
+    "local": "tsx --env-file=.env scripts/run-local.ts",
     "worker:dev": "wrangler dev",
     "worker:deploy": "wrangler deploy"
   },
