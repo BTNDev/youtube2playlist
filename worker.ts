@@ -25,7 +25,7 @@ import { cleanTitle, matchWithClef, type SpotifyCandidate } from './lib/match.ts
 import { DEFAULT_CHANNEL, runPipeline } from './lib/pipeline.ts';
 
 export default {
-	async scheduled(controller: ScheduledController, env: any, ctx: ExecutionContext): Promise<void> {
+	async scheduled(controller: ScheduledController, env: any, _ctx: ExecutionContext): Promise<void> {
 		const channel = env.YOUTUBE_CHANNEL ?? DEFAULT_CHANNEL;
 		const pages = Number(env.YOUTUBE_PAGES ?? 1);
 
@@ -56,7 +56,7 @@ export default {
 		});
 	},
 
-	async fetch(request: Request): Promise<Response> {
+	async fetch(_request: Request): Promise<Response> {
 		return new Response('youtube2playlist worker — waiting for cron. See scheduled logs via `wrangler tail`.');
 	},
 };

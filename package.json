@@ -2,12 +2,10 @@
   "name": "youtube2playlist",
   "version": "1.0.0",
   "description": "",
-  "main": "index.ts",
+  "main": "worker.ts",
   "build": "npx tsc",
-  "start": "node index.js",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "dev": "tsx index.ts",
     "auth": "tsx --env-file=.env auth.ts",
     "fetch": "tsx fetch-videos.ts",
     "test": "node --import tsx --test test-match.ts",
@@ -20,15 +18,12 @@
   "license": "ISC",
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
-    "@types/node": "^17.0.21",
-    "@types/spotify-web-api-node": "^5.0.7",
+    "@types/node": "^22.20.8",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "wrangler": "^4.171.0"
   },
   "dependencies": {
-    "spotify-web-api-node": "^5.0.2",
-    "youtubei.js": "^18.3.0",
-    "yt-channel-info": "^3.0.0"
+    "youtubei.js": "^18.3.0"
   }
 }

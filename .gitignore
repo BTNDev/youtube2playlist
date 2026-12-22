@@ -1,7 +1,4 @@
 node_modules
-index.js
-index.js.map
-config.json
 .wrangler/
 spotify-tokens.json
 **/*.js

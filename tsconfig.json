@@ -3,15 +3,14 @@
     "target": "es2022",
     "module": "commonjs",
     "strict": true,
-    "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "types": [
-      "node"
+      "node",
+      "@cloudflare/workers-types"
     ],
-    "resolveJsonModule": true,
     "isolatedModules": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,

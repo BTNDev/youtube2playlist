@@ -276,7 +276,7 @@ export async function matchWithClef(
 // --- Cloudflare Workers AI embeddings matching ---
 
 interface AIBinding {
-	run(model: string, inputs: { text: string[] }[]): Promise<{ data: number[][] }>;
+	run(model: string, inputs: { text: string[] }): Promise<{ data: number[][] }>;
 }
 
 function cosine(a: number[], b: number[]): number {

@@ -1,19 +1,27 @@
 # youtube2playlist
 
-This script will fetch the latest uploads of a youtube channel and add the songs to a spotify playlist.
-To run the script you will have to create a config.json file.
+Fetch the latest uploads from a YouTube channel, match them to Spotify tracks, and add the matches to a playlist. The production path is a Cloudflare Worker; a plain Node runner is available for local runs.
 
-```json
-{
-  "youtubeChannelId": "<search for 'youtube channel id finder'>",
-  "spotifyPlaylistId": "<your spotify playlist id, get this from the browser url after opening the playlist>",
-  "spotifyAccesToken": "<your spotify acces token>"
-}
-```
+## Setup
 
-The first run can only add the latest 30 tracks (this is because the underlying library uses web scraping to get the video titles from a channel, and can only see the first page of uploads). Songs already on the playlist wont be added.
+1. Create a Spotify app and add `http://127.0.0.1:8888/callback` as a redirect URI.
+2. Copy `.env.example` to `.env` and fill in the Spotify credentials.
+3. Run `npm run auth` once to obtain the refresh token.
+4. Set `SPOTIFY_PLAYLIST_ID` in `.env`.
 
-Running the script (NodeJS and npm required) <br/>
-`npm i` <br/>
-`npx tsc` <br/>
-`node index.js`
+See [SETUP.md](SETUP.md) for the full local and deployment guide.
+
+## Commands
+
+- `npm run local` — plain Node dry-run using `.env`, no Cloudflare tooling.
+- `npm run local -- --write` — run and add matched tracks to the playlist.
+- `npm run debug:match -- "Artist - Song"` — inspect the Spotify query, candidate scores, and match decision.
+- `npm test` — run the matching tests with Node's test runner.
+- `npm run auth` — one-time Spotify OAuth login.
+- `npm run fetch -- <channel-id> [pages]` — inspect fetched channel videos.
+- `npm run worker:dev` — run the Cloudflare Worker locally.
+- `npm run worker:deploy` — deploy the Worker.
+
+## Configuration
+
+Local runs and Worker local development use `.env`; production uses Wrangler secrets. See [SETUP.md](SETUP.md) for details.
