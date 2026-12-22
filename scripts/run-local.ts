@@ -69,22 +69,10 @@ function requiredEnv(name: string): string {
 
 async function main(): Promise<void> {
 	const { write, limit, position, before, after } = parseArgs(process.argv.slice(2));
-	const insertPosition = parseInsertPosition(position ?? process.env.PLAYLIST_INSERT_POSITION);
+	const insertPosition = parseInsertPosition(position);
 	const insertionPoint: PlaylistInsertionPoint | undefined =
-		position !== undefined || before || after
-			? { position, before, after }
-			: process.env.PLAYLIST_INSERT_BEFORE
-				? { before: process.env.PLAYLIST_INSERT_BEFORE }
-				: process.env.PLAYLIST_INSERT_AFTER
-					? { after: process.env.PLAYLIST_INSERT_AFTER }
-					: undefined;
-	const explicitInsertion =
-		position !== undefined ||
-		before !== undefined ||
-		after !== undefined ||
-		process.env.PLAYLIST_INSERT_POSITION !== undefined ||
-		process.env.PLAYLIST_INSERT_BEFORE !== undefined ||
-		process.env.PLAYLIST_INSERT_AFTER !== undefined;
+		position !== undefined || before || after ? { position, before, after } : undefined;
+	const explicitInsertion = position !== undefined || before !== undefined || after !== undefined;
 	const channel = process.env.YOUTUBE_CHANNEL ?? DEFAULT_CHANNEL;
 	const pages = Number(process.env.YOUTUBE_PAGES ?? 1);
 	if (!Number.isInteger(pages) || pages < 1) {

@@ -22,8 +22,7 @@
 
 import { fetchChannelVideos } from './lib/fetch.ts';
 import { cleanTitle, matchWithClef, type SpotifyCandidate } from './lib/match.ts';
-import { DEFAULT_CHANNEL, parseInsertPosition, runPipeline } from './lib/pipeline.ts';
-import type { PlaylistInsertionPoint } from './lib/spotify.ts';
+import { DEFAULT_CHANNEL, runPipeline } from './lib/pipeline.ts';
 
 export default {
 	async scheduled(controller: ScheduledController, env: any, _ctx: ExecutionContext): Promise<void> {
@@ -44,16 +43,6 @@ export default {
 			return;
 		}
 
-		const insertionPoint: PlaylistInsertionPoint | undefined = env.PLAYLIST_INSERT_BEFORE
-			? { before: env.PLAYLIST_INSERT_BEFORE }
-			: env.PLAYLIST_INSERT_AFTER
-				? { after: env.PLAYLIST_INSERT_AFTER }
-				: undefined;
-		const explicitInsertion =
-			env.PLAYLIST_INSERT_POSITION !== undefined ||
-			env.PLAYLIST_INSERT_BEFORE !== undefined ||
-			env.PLAYLIST_INSERT_AFTER !== undefined;
-
 		await runPipeline({
 			channel,
 			pages,
@@ -63,9 +52,6 @@ export default {
 			},
 			refreshToken: env.SPOTIFY_REFRESH_TOKEN,
 			playlistId: env.SPOTIFY_PLAYLIST_ID,
-			insertPosition: parseInsertPosition(env.PLAYLIST_INSERT_POSITION),
-			insertionPoint,
-			explicitInsertion,
 			match: (title, candidates) => matchWithClef(env.AI, title, candidates),
 		});
 	},
