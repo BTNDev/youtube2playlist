@@ -11,6 +11,7 @@ import { fetchChannelVideos } from './fetch.ts';
 import {
 	buildTrackIdentityMap,
 	cleanTitle,
+	matchTrack,
 	stringScore,
 	trackIdentityKey,
 	type MatchResult,
@@ -30,6 +31,7 @@ import {
 export const DEFAULT_CHANNEL = 'UCXuqSBlHAE6Xw-yeJA0Tunw';
 const SEARCH_RESULT_LIMIT = 20;
 const FALLBACK_TRIGGER_SCORE = 0.65;
+const EXISTING_TRACK_MATCH_THRESHOLD = 0.8;
 
 export interface RetrievalResult {
 	query: string;
@@ -63,6 +65,16 @@ export function searchQuery(videoTitle: string): string {
 
 function hasPlausibleCandidate(videoTitle: string, candidates: SpotifyCandidate[]): boolean {
 	return candidates.some((candidate) => stringScore(videoTitle, candidate) >= FALLBACK_TRIGGER_SCORE);
+}
+
+/** Find a clear local match in the fetched playlist window before spending
+ * Spotify search and AI requests. Returns the canonical playlist track. */
+export function findExistingPlaylistTrack(
+	videoTitle: string,
+	playlist: PlaylistTrack[],
+): PlaylistTrack | undefined {
+	if (playlist.length === 0) return undefined;
+	return matchTrack(cleanTitle(videoTitle), playlist, EXISTING_TRACK_MATCH_THRESHOLD)?.track;
 }
 
 /** Search Spotify, falling back to dash-free/structured queries only when the
@@ -320,6 +332,18 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 	const matchedTitles: string[] = [];
 
 	for (const video of videos) {
+		// If the cleaned video title clearly matches a track in the fetched
+		// playlist window, reuse that anchor and skip the Spotify search and
+		// AI match entirely.
+		const existing = findExistingPlaylistTrack(video.title, existingTracks);
+		if (existing) {
+			matchedSequence.push(existing.uri);
+			matchedTitles.push(video.title);
+			log(`= already in playlist: ${existing.artists.join(', ')} — ${existing.name}`);
+			alreadyPresent++;
+			continue;
+		}
+
 		const retrieval = await retrieveCandidates(appToken, video.title);
 		if (retrieval.fallbackQuery) {
 			log(`↻ fallback query: "${retrieval.query}" → "${retrieval.fallbackQuery}"`);

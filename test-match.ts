@@ -8,6 +8,7 @@ import {
 	resolveInsertionPoint,
 	searchQuery,
 	searchQueryVariants,
+	findExistingPlaylistTrack,
 } from './lib/pipeline.ts';
 import { addTracksToPlaylist, getPlaylistTrackItems } from './lib/spotify.ts';
 
@@ -120,6 +121,34 @@ describe('searchQuery', () => {
 	test('preserves meaningful hyphens inside words', () => {
 		assert.equal(searchQuery('Saving Face - Cold Feet/Empty Room'), 'Saving Face Cold Feet/Empty Room');
 		assert.equal(searchQuery('Dear Reckless - Anchors'), 'Dear Reckless Anchors');
+	});
+});
+
+describe('playlist pre-check', () => {
+	const playlist = [
+		{ uri: 'spotify:track:a', name: 'Feel Me Reaching', artists: ['HeartRitual'] },
+		{ uri: 'spotify:track:b', name: 'In a Time of Need', artists: ['SUNDREAMER'] },
+	];
+
+	test('skips search for a clear existing playlist match', () => {
+		assert.equal(
+			findExistingPlaylistTrack('HeartRitual - Feel Me Reaching', playlist)?.uri,
+			'spotify:track:a',
+		);
+	});
+
+	test('matches the cleaned YouTube title against existing tracks', () => {
+		assert.equal(
+			findExistingPlaylistTrack('HeartRitual - Feel Me Reaching (OFFICIAL MUSIC VIDEO)', playlist)?.uri,
+			'spotify:track:a',
+		);
+	});
+
+	test('does not skip search for a different song', () => {
+		assert.equal(
+			findExistingPlaylistTrack('Aerial - Disarray', playlist),
+			undefined,
+		);
 	});
 });
 
