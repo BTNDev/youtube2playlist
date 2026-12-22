@@ -9,7 +9,7 @@ import {
 	searchQuery,
 	searchQueryVariants,
 } from './lib/pipeline.ts';
-import { addTracksToPlaylist } from './lib/spotify.ts';
+import { addTracksToPlaylist, getPlaylistTrackItems } from './lib/spotify.ts';
 
 describe('track identity dedupe', () => {
 	test('treats different Spotify releases of the same artist and title as one track', () => {
@@ -131,6 +131,33 @@ describe('playlist insertion', () => {
 		assert.throws(() => parseInsertPosition('-1'));
 		assert.throws(() => parseInsertPosition('1.5'));
 		assert.throws(() => parseInsertPosition('nope'));
+	});
+
+	test('reads only as many newest playlist tracks as requested', async () => {
+		const originalFetch = globalThis.fetch;
+		const urls: string[] = [];
+		const items = Array.from({ length: 100 }, (_, i) => ({
+			track: { uri: `spotify:track:${i}`, name: `Track ${i}`, artists: ['Artist'] },
+		}));
+		globalThis.fetch = async (input: any, _init?: any) => {
+			urls.push(String(input));
+			return new Response(JSON.stringify({ items, next: null }), {
+				status: 200,
+				headers: { 'Content-Type': 'application/json' },
+			});
+		};
+		try {
+			const tracks = await getPlaylistTrackItems('token', 'playlist', 30);
+			assert.equal(tracks.length, 30);
+			assert.equal(tracks[0].uri, 'spotify:track:0');
+			assert.equal(tracks[29].uri, 'spotify:track:29');
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+
+		assert.deepEqual(urls, [
+			'https://api.spotify.com/v1/playlists/playlist/tracks?limit=30',
+		]);
 	});
 
 	test('sends one ordered batch to the requested position', async () => {

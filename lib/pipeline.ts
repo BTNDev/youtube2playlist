@@ -298,12 +298,12 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 	// App token for search; user token for playlist reads/writes.
 	const appToken = await getAppToken(spotify);
 	const userTokens = await refreshUserToken(spotify, refreshToken);
-	const existingTracks = await getPlaylistTrackItems(userTokens.accessToken, playlistId);
+	const existingTracks = await getPlaylistTrackItems(userTokens.accessToken, playlistId, videos.length);
 	// Dedupe by artist/title, not just URI: Spotify has multiple releases (and
 	// therefore multiple URIs) for the same song, which used to slip past the
 	// URI check and get added again on a later run.
 	const knownIdentities = buildTrackIdentityMap(existingTracks);
-	log(`Playlist currently has ${existingTracks.length} tracks\n`);
+	log(`Fetched ${existingTracks.length} newest playlist track(s) for duplicate checks\n`);
 
 	let insertionPosition = position;
 	if (insertionPoint) {

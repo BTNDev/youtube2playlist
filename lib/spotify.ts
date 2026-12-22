@@ -138,11 +138,17 @@ export interface PlaylistInsertionPoint {
 	before?: string;
 }
 
-/** Get all tracks currently in a playlist (for duplicate checks and anchors). */
-export async function getPlaylistTrackItems(token: string, playlistId: string): Promise<PlaylistTrack[]> {
+/** Get tracks currently in a playlist (for duplicate checks and anchors).
+ * Stops after `limit` tracks when provided; otherwise reads every page. */
+export async function getPlaylistTrackItems(
+	token: string,
+	playlistId: string,
+	limit = Number.POSITIVE_INFINITY,
+): Promise<PlaylistTrack[]> {
 	const tracks: PlaylistTrack[] = [];
-	let next: string | null = `/playlists/${playlistId}/tracks?limit=100`;
-	while (next) {
+	if (limit <= 0) return tracks;
+	let next: string | null = `/playlists/${playlistId}/tracks?limit=${Math.min(100, limit)}`;
+	while (next && tracks.length < limit) {
 		const json = await apiFetch(next.startsWith('/') ? next : next.replace(API_URL, ''), { method: 'GET' }, token);
 		for (const item of json?.items ?? []) {
 			if (!item?.track?.uri) continue;
@@ -151,6 +157,7 @@ export async function getPlaylistTrackItems(token: string, playlistId: string): 
 				name: item.track.name ?? '',
 				artists: (item.track.artists ?? []).map((a: any) => a.name),
 			});
+			if (tracks.length >= limit) break;
 		}
 		next = json?.next ? json.next.replace(API_URL, '') : null;
 	}
