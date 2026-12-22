@@ -197,7 +197,7 @@ export async function matchWithClef(
 
 	try {
 		const res = await ai.run(CLEF_MODEL_ID, {
-			model: 'clef-flash',
+			model: 'clef',
 			state,
 			questions: {
 				match: {
