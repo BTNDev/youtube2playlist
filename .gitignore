@@ -6,3 +6,5 @@ config.json
 spotify-tokens.json
 **/*.js
 **/*.js.map
+# Environment variables
+.env

@@ -5,7 +5,9 @@
  * the browser, and it captures the refresh token the cron job needs.
  *
  * Usage:
- *   SPOTIFY_CLIENT_ID=xxx SPOTIFY_CLIENT_SECRET=yyy node auth.ts
+ *   npm run auth
+ *
+ * The npm script loads .env via `tsx --env-file=.env`.
  *
  * 1. Open the printed URL in your browser
  * 2. Log in and approve the permissions
@@ -70,7 +72,7 @@ const server = createServer(async (req, res) => {
 				JSON.stringify({ refresh_token: tokens.refreshToken, scope: tokens.scope }, null, 2) + '\n',
 			);
 
-			res.writeHead(200, { 'Content-Type': 'text/html' });
+			res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
 			res.end('<h1>✅ Done!</h1><p>You can close this tab. Check the terminal.</p>');
 
 			console.log('\n=== SUCCESS ===');
