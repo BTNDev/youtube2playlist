@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanTitle, matchTrack, type SpotifyCandidate } from './lib/match.ts';
+import { cleanTitle, matchTrack, trackIdentityKey, buildTrackIdentityMap, type SpotifyCandidate } from './lib/match.ts';
 import {
 	parseInsertPosition,
 	planGapInsertions,
@@ -10,6 +10,43 @@ import {
 	searchQueryVariants,
 } from './lib/pipeline.ts';
 import { addTracksToPlaylist } from './lib/spotify.ts';
+
+describe('track identity dedupe', () => {
+	test('treats different Spotify releases of the same artist and title as one track', () => {
+		const existing = [
+			{ uri: 'spotify:track:release-a', name: 'Miles Away', artists: ['Emery Heights'] },
+		];
+		const duplicateRelease = {
+			uri: 'spotify:track:release-b',
+			name: 'Miles Away',
+			artists: ['Emery Heights'],
+		};
+		const index = buildTrackIdentityMap(existing);
+		assert.equal(trackIdentityKey(existing[0]), trackIdentityKey(duplicateRelease));
+		assert.equal(index.get(trackIdentityKey(duplicateRelease)), 'spotify:track:release-a');
+	});
+
+	test('does not merge different songs or different artists', () => {
+		const base = { name: 'Song Name', artists: ['Artist'] };
+		assert.notEqual(
+			trackIdentityKey(base),
+			trackIdentityKey({ name: 'Song Name', artists: ['Cover Band'] }),
+		);
+		assert.notEqual(
+			trackIdentityKey(base),
+			trackIdentityKey({ name: 'Other Song', artists: ['Artist'] }),
+		);
+	});
+
+	test('keeps the first release as the canonical playlist URI', () => {
+		const index = buildTrackIdentityMap([
+			{ uri: 'spotify:track:first', name: 'Pollador', artists: ['Forecast'] },
+			{ uri: 'spotify:track:second', name: 'Pollador', artists: ['Forecast'] },
+		]);
+		assert.equal(index.size, 1);
+		assert.equal(index.get(trackIdentityKey({ name: 'Pollador', artists: ['Forecast'] })), 'spotify:track:first');
+	});
+});
 
 describe('cleanTitle', () => {
 	test('removes official video/audio noise', () => {

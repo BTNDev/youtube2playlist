@@ -19,6 +19,33 @@ export interface MatchResult {
 	score: number;
 }
 
+/** Normalize an artist/title identity so different Spotify releases of the
+ * same track (single vs album vs deluxe) compare equal. URI-only dedupe is
+ * not enough because Spotify assigns different URIs per release. */
+export function trackIdentityKey(track: Pick<SpotifyCandidate, 'name' | 'artists'>): string {
+	const normalize = (value: string) =>
+		value
+			.toLowerCase()
+			.normalize('NFKD')
+			.replace(/[\u0300-\u036f]/g, '')
+			.replace(/[^a-z0-9]+/g, ' ')
+			.trim();
+	return `${normalize(track.name)}\u0000${normalize([...track.artists].sort().join(' '))}`;
+}
+
+/** Map each artist/title identity to the first URI already in the playlist.
+ * That URI becomes the canonical anchor for gap-filling and future dedupe. */
+export function buildTrackIdentityMap(
+	tracks: Pick<SpotifyCandidate, 'uri' | 'name' | 'artists'>[],
+): Map<string, string> {
+	const identities = new Map<string, string>();
+	for (const track of tracks) {
+		const key = trackIdentityKey(track);
+		if (!identities.has(key)) identities.set(key, track.uri);
+	}
+	return identities;
+}
+
 const EMBEDDING_MODEL = '@cf/baai/bge-base-en-v1.5';
 
 // --- Title cleanup ---

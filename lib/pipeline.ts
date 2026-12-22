@@ -8,7 +8,14 @@
  */
 
 import { fetchChannelVideos } from './fetch.ts';
-import { cleanTitle, stringScore, type MatchResult, type SpotifyCandidate } from './match.ts';
+import {
+	buildTrackIdentityMap,
+	cleanTitle,
+	stringScore,
+	trackIdentityKey,
+	type MatchResult,
+	type SpotifyCandidate,
+} from './match.ts';
 import {
 	addTracksToPlaylist,
 	getAppToken,
@@ -292,8 +299,11 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 	const appToken = await getAppToken(spotify);
 	const userTokens = await refreshUserToken(spotify, refreshToken);
 	const existingTracks = await getPlaylistTrackItems(userTokens.accessToken, playlistId);
-	const knownUris = new Set(existingTracks.map((track) => track.uri));
-	log(`Playlist currently has ${knownUris.size} tracks\n`);
+	// Dedupe by artist/title, not just URI: Spotify has multiple releases (and
+	// therefore multiple URIs) for the same song, which used to slip past the
+	// URI check and get added again on a later run.
+	const knownIdentities = buildTrackIdentityMap(existingTracks);
+	log(`Playlist currently has ${existingTracks.length} tracks\n`);
 
 	let insertionPosition = position;
 	if (insertionPoint) {
@@ -330,14 +340,19 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 
 		const label = `${candidate.track.artists.join(', ')} — ${candidate.track.name}`;
 		const title = video.title;
-		if (knownUris.has(candidate.track.uri)) {
-			matchedSequence.push(candidate.track.uri);
+		const identity = trackIdentityKey(candidate.track);
+		const canonicalUri = knownIdentities.get(identity);
+		if (canonicalUri) {
+			matchedSequence.push(canonicalUri);
 			matchedTitles.push(title);
 			log(`= already in playlist: ${label}`);
 			alreadyPresent++;
 			continue;
 		}
 
+		// Remember this release as canonical so another Spotify release of the
+		// same song later in this same run is skipped too.
+		knownIdentities.set(identity, candidate.track.uri);
 		matchedUris.push(candidate.track.uri);
 		matchedSequence.push(candidate.track.uri);
 		matchedTitles.push(title);
@@ -346,7 +361,6 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		} else {
 			log(`+ queued (${candidate.score.toFixed(2)}): ${label}  ← "${video.title}"`);
 		}
-		knownUris.add(candidate.track.uri);
 		added++;
 	}
 
