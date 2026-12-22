@@ -8,18 +8,228 @@
  */
 
 import { fetchChannelVideos } from './fetch.ts';
-import { cleanTitle, type MatchResult, type SpotifyCandidate } from './match.ts';
+import { cleanTitle, stringScore, type MatchResult, type SpotifyCandidate } from './match.ts';
 import {
 	addTracksToPlaylist,
 	getAppToken,
-	getPlaylistTracks,
+	getPlaylistTrackItems,
 	refreshUserToken,
 	searchTracks,
+	type PlaylistInsertionPoint,
+	type PlaylistTrack,
 	type SpotifyConfig,
 } from './spotify.ts';
 
 export const DEFAULT_CHANNEL = 'UCXuqSBlHAE6Xw-yeJA0Tunw';
 const SEARCH_RESULT_LIMIT = 20;
+const FALLBACK_TRIGGER_SCORE = 0.65;
+
+export interface RetrievalResult {
+	query: string;
+	candidates: SpotifyCandidate[];
+	/** Set only when the primary query produced no plausible candidate. */
+	fallbackQuery?: string;
+}
+
+/** Build alternative Spotify queries for titles where a plain
+ * dash-free query still doesn't find a plausible candidate. */
+export function searchQueryVariants(query: string): string[] {
+	const variants: string[] = [];
+	const match = /\s+[-–—]\s+/.exec(query);
+	if (!match) return variants;
+
+	const artist = query.slice(0, match.index).trim();
+	const title = query.slice(match.index + match[0].length).trim();
+	if (artist && title) variants.push(`artist:"${artist}" track:"${title}"`);
+	return variants;
+}
+
+/** Turn a cleaned "Artist - Title" string into the query sent to Spotify.
+ * The dash is a title convention, not Spotify query syntax, and can make
+ * Spotify's search return unrelated tracks. */
+export function searchQuery(videoTitle: string): string {
+	return cleanTitle(videoTitle)
+		.replace(/\s+[-–—]\s+/g, ' ')
+		.replace(/\s{2,}/g, ' ')
+		.trim();
+}
+
+function hasPlausibleCandidate(videoTitle: string, candidates: SpotifyCandidate[]): boolean {
+	return candidates.some((candidate) => stringScore(videoTitle, candidate) >= FALLBACK_TRIGGER_SCORE);
+}
+
+/** Search Spotify, falling back to dash-free/structured queries only when the
+ * primary query has no candidate close enough to be worth matching. */
+export async function retrieveCandidates(
+	token: string,
+	videoTitle: string,
+	limit = SEARCH_RESULT_LIMIT,
+): Promise<RetrievalResult> {
+	const query = searchQuery(videoTitle);
+	if (!query) return { query, candidates: [] };
+
+	let candidates = await searchTracks(token, query, limit);
+	if (hasPlausibleCandidate(videoTitle, candidates)) return { query, candidates };
+
+	let fallbackQuery: string | undefined;
+	for (const variant of searchQueryVariants(cleanTitle(videoTitle))) {
+		const more = await searchTracks(token, variant, limit);
+		fallbackQuery = variant;
+		const seen = new Set(candidates.map((candidate) => candidate.uri));
+		candidates = [...candidates, ...more.filter((candidate) => !seen.has(candidate.uri))];
+		if (hasPlausibleCandidate(videoTitle, candidates)) break;
+	}
+
+	return { query, candidates, fallbackQuery };
+}
+
+export function parseInsertPosition(raw: string | number | undefined): number {
+	const position = raw === undefined ? 0 : Number(raw);
+	if (!Number.isInteger(position) || position < 0) {
+		throw new Error('Playlist insert position must be a non-negative integer');
+	}
+	return position;
+}
+
+export interface PlannedInsertion {
+	uris: string[];
+	position: number;
+}
+
+export interface GapInsertionPlan {
+	insertions: PlannedInsertion[];
+	/** New tracks whose surrounding playlist anchors conflict, so no safe
+	 * insertion point exists. These are reported rather than guessed. */
+	unplaced: string[];
+}
+
+/** Plan how to merge fetched tracks into the playlist using tracks already
+ * present as anchors. For each run of missing tracks, the nearest existing
+ * tracks before/after it in the fetched order provide the insertion point.
+ *
+ * Real playlists often contain a few manually reordered tracks, so one
+ * inversion must not push the whole backfill to the top. Gaps with valid
+ * neighbours are placed between them; gaps whose neighbouring anchors are
+ * out of order are reported separately. Insertions are returned bottom-up so
+ * earlier indices do not shift later planned insertions. */
+export function planGapInsertionsDetailed(
+	sequence: string[],
+	playlist: PlaylistTrack[],
+	fallbackPosition = 0,
+): GapInsertionPlan {
+	const positionByUri = new Map<string, number>();
+	for (let i = 0; i < playlist.length; i++) {
+		if (!positionByUri.has(playlist[i].uri)) positionByUri.set(playlist[i].uri, i);
+	}
+
+	// YouTube can contain the same track twice; only insert the first match.
+	const seen = new Set<string>();
+	const orderedUris = sequence.filter((uri) => {
+		if (seen.has(uri)) return false;
+		seen.add(uri);
+		return true;
+	});
+	const newUris = orderedUris.filter((uri) => !positionByUri.has(uri));
+	if (newUris.length === 0) return { insertions: [], unplaced: [] };
+
+	const anchors = orderedUris.filter((uri) => positionByUri.has(uri));
+	if (anchors.length === 0) {
+		return { insertions: [{ uris: newUris, position: fallbackPosition }], unplaced: [] };
+	}
+
+	const insertions: (PlannedInsertion & { order: number })[] = [];
+	const unplaced: string[] = [];
+	let gap: string[] = [];
+	let order = 0;
+	let previousAnchor: string | undefined;
+
+	const planGap = (nextAnchor: string | undefined) => {
+		if (gap.length === 0) return;
+		const previousPosition = previousAnchor !== undefined ? positionByUri.get(previousAnchor) : undefined;
+		const nextPosition = nextAnchor !== undefined ? positionByUri.get(nextAnchor) : undefined;
+
+		let position: number | undefined;
+		if (previousPosition === undefined && nextPosition !== undefined) {
+			position = nextPosition;
+		} else if (previousPosition !== undefined && nextPosition === undefined) {
+			position = previousPosition + 1;
+		} else if (previousPosition !== undefined && nextPosition !== undefined && previousPosition < nextPosition) {
+			position = previousPosition + 1;
+		}
+
+		if (position === undefined) {
+			unplaced.push(...gap);
+		} else {
+			insertions.push({ uris: gap, position, order: order++ });
+		}
+		gap = [];
+	};
+
+	for (const uri of orderedUris) {
+		if (positionByUri.has(uri)) {
+			planGap(uri);
+			previousAnchor = uri;
+		} else {
+			gap.push(uri);
+		}
+	}
+	planGap(undefined);
+
+	// Insert lower down first. For equal positions, later gaps go first so
+	// the final left-to-right order still matches the fetched order.
+	insertions.sort((a, b) => b.position - a.position || b.order - a.order);
+	return {
+		insertions: insertions.map(({ uris, position }) => ({ uris, position })),
+		unplaced,
+	};
+}
+
+export function planGapInsertions(
+	sequence: string[],
+	playlist: PlaylistTrack[],
+	fallbackPosition = 0,
+): PlannedInsertion[] {
+	return planGapInsertionsDetailed(sequence, playlist, fallbackPosition).insertions;
+}
+
+function normalizeTrackKey(value: string): string {
+	return value
+		.toLowerCase()
+		.replace(/[([{][^)\]}]*[)\]}]/g, '')
+		.replace(/[^a-z0-9]+/g, ' ')
+		.trim();
+}
+
+/** Resolve a playlist anchor to a zero-based insertion index. Throws when the
+ * anchor is missing or ambiguous — better to stop than silently move songs. */
+export function resolveInsertionPoint(
+	point: PlaylistInsertionPoint,
+	tracks: PlaylistTrack[],
+): number {
+	if (point.position !== undefined) return parseInsertPosition(point.position);
+
+	const query = point.after ?? point.before;
+	if (!query) throw new Error('Specify --position, --before, or --after');
+
+	const needle = normalizeTrackKey(query);
+	const matches = tracks
+		.map((track, index) => ({ track, index }))
+		.filter(({ track }) => {
+			const title = normalizeTrackKey(track.name);
+			const artistTitle = normalizeTrackKey(`${track.artists.join(' ')} ${track.name}`);
+			return title === needle || artistTitle === needle;
+		});
+
+	if (matches.length === 0) throw new Error(`Playlist anchor not found: "${query}"`);
+	if (matches.length > 1) {
+		const choices = matches
+			.map(({ track }) => `${track.artists.join(', ')} — ${track.name} (${track.uri})`)
+			.join('\n');
+		throw new Error(`Playlist anchor is ambiguous: "${query}"\n${choices}`);
+	}
+
+	return matches[0].index + (point.after ? 1 : 0);
+}
 
 export interface PipelineOptions {
 	channel: string;
@@ -29,6 +239,17 @@ export interface PipelineOptions {
 	playlistId: string;
 	/** Runtime-specific matcher: Clef in the Worker, string matching locally. */
 	match: (videoTitle: string, candidates: SpotifyCandidate[]) => Promise<MatchResult | null>;
+	/** Zero-based playlist position for new tracks. Defaults to 0 (newest first). */
+	insertPosition?: number;
+	/** Insert before/after an existing track. Use "Artist - Title" (or the
+	 * track title alone); resolved against the playlist at runtime.
+	 * When omitted, the pipeline fills gaps between existing playlist tracks
+	 * using the fetched order (the default for backfills). */
+	insertionPoint?: PlaylistInsertionPoint;
+	/** Explicit position/anchor supplied by the caller. When false (the
+	 * default), tracks are inserted into gaps next to existing playlist
+	 * neighbours rather than all at one position. */
+	explicitInsertion?: boolean;
 	/** Report additions without writing to Spotify (local default). */
 	dryRun?: boolean;
 	/** Maximum videos to process after fetching. */
@@ -53,9 +274,14 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		playlistId,
 		match,
 		dryRun = false,
+		insertPosition = 0,
+		insertionPoint,
+		explicitInsertion = false,
 		limit = Number.POSITIVE_INFINITY,
 		log = console.log,
 	} = options;
+
+	const position = parseInsertPosition(insertPosition);
 
 	const result = await fetchChannelVideos(channel, pages);
 	const videos = result.videos.slice(0, limit);
@@ -65,16 +291,30 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 	// App token for search; user token for playlist reads/writes.
 	const appToken = await getAppToken(spotify);
 	const userTokens = await refreshUserToken(spotify, refreshToken);
-	const knownUris = new Set(await getPlaylistTracks(userTokens.accessToken, playlistId));
+	const existingTracks = await getPlaylistTrackItems(userTokens.accessToken, playlistId);
+	const knownUris = new Set(existingTracks.map((track) => track.uri));
 	log(`Playlist currently has ${knownUris.size} tracks\n`);
+
+	let insertionPosition = position;
+	if (insertionPoint) {
+		insertionPosition = resolveInsertionPoint(insertionPoint, existingTracks);
+	}
 
 	let added = 0;
 	let skipped = 0;
 	let alreadyPresent = 0;
+	const matchedUris: string[] = [];
+	// All matched tracks in channel order, including ones already in the
+	// playlist. Existing tracks act as anchors for gap-filling backfills.
+	const matchedSequence: string[] = [];
+	const matchedTitles: string[] = [];
 
 	for (const video of videos) {
-		const query = cleanTitle(video.title);
-		const candidates = query ? await searchTracks(appToken, query, SEARCH_RESULT_LIMIT) : [];
+		const retrieval = await retrieveCandidates(appToken, video.title);
+		if (retrieval.fallbackQuery) {
+			log(`↻ fallback query: "${retrieval.query}" → "${retrieval.fallbackQuery}"`);
+		}
+		const candidates = retrieval.candidates;
 		if (candidates.length === 0) {
 			log(`∅ no search results: "${video.title}"`);
 			skipped++;
@@ -89,20 +329,53 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		}
 
 		const label = `${candidate.track.artists.join(', ')} — ${candidate.track.name}`;
+		const title = video.title;
 		if (knownUris.has(candidate.track.uri)) {
+			matchedSequence.push(candidate.track.uri);
+			matchedTitles.push(title);
 			log(`= already in playlist: ${label}`);
 			alreadyPresent++;
 			continue;
 		}
 
+		matchedUris.push(candidate.track.uri);
+		matchedSequence.push(candidate.track.uri);
+		matchedTitles.push(title);
 		if (dryRun) {
 			log(`+ would add (${candidate.score.toFixed(2)}): ${label}  ← "${video.title}"`);
 		} else {
-			await addTracksToPlaylist(userTokens.accessToken, playlistId, [candidate.track.uri]);
-			log(`+ added (${candidate.score.toFixed(2)}): ${label}  ← "${video.title}"`);
+			log(`+ queued (${candidate.score.toFixed(2)}): ${label}  ← "${video.title}"`);
 		}
 		knownUris.add(candidate.track.uri);
 		added++;
+	}
+
+	const gapPlan: GapInsertionPlan = explicitInsertion
+		? { insertions: matchedUris.length > 0 ? [{ uris: matchedUris, position: insertionPosition }] : [], unplaced: [] }
+		: planGapInsertionsDetailed(matchedSequence, existingTracks, insertionPosition);
+	const insertionPlans = gapPlan.insertions;
+
+	if (dryRun) {
+		for (const plan of insertionPlans) {
+			log(`→ would insert ${plan.uris.length} track(s) at position ${plan.position}`);
+		}
+	} else {
+		for (const plan of insertionPlans) {
+			await addTracksToPlaylist(userTokens.accessToken, playlistId, plan.uris, plan.position);
+		}
+	}
+
+	if (gapPlan.unplaced.length > 0) {
+		const unplacedSet = new Set(gapPlan.unplaced);
+		const labels = matchedSequence
+			.map((uri, index) => ({ uri, index }))
+			.filter(({ uri }) => unplacedSet.has(uri))
+			.map(({ index }) => matchedTitles[index])
+			.filter((title): title is string => Boolean(title));
+		log(
+			`\n⚠ could not place ${gapPlan.unplaced.length} track(s) because their neighbouring playlist anchors are out of order; use --position/--before/--after to place them manually.`,
+		);
+		for (const title of labels) log(`  - ${title}`);
 	}
 
 	const verb = dryRun ? 'would be added' : 'added';

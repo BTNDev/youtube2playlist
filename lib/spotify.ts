@@ -126,28 +126,63 @@ export async function searchTracks(token: string, query: string, limit = 10): Pr
 	}));
 }
 
-/** Get all track URIs currently in a playlist (to avoid duplicates). Paginated. */
-export async function getPlaylistTracks(token: string, playlistId: string): Promise<string[]> {
-	const uris: string[] = [];
+export interface PlaylistTrack {
+	uri: string;
+	name: string;
+	artists: string[];
+}
+
+export interface PlaylistInsertionPoint {
+	position?: number;
+	after?: string;
+	before?: string;
+}
+
+/** Get all tracks currently in a playlist (for duplicate checks and anchors). */
+export async function getPlaylistTrackItems(token: string, playlistId: string): Promise<PlaylistTrack[]> {
+	const tracks: PlaylistTrack[] = [];
 	let next: string | null = `/playlists/${playlistId}/tracks?limit=100`;
 	while (next) {
 		const json = await apiFetch(next.startsWith('/') ? next : next.replace(API_URL, ''), { method: 'GET' }, token);
 		for (const item of json?.items ?? []) {
-			if (item?.track?.uri) uris.push(item.track.uri);
+			if (!item?.track?.uri) continue;
+			tracks.push({
+				uri: item.track.uri,
+				name: item.track.name ?? '',
+				artists: (item.track.artists ?? []).map((a: any) => a.name),
+			});
 		}
 		next = json?.next ? json.next.replace(API_URL, '') : null;
 	}
-	return uris;
+
+	return tracks;
 }
 
-/** Add tracks to a playlist (current endpoint: POST /playlists/{id}/items). */
-export async function addTracksToPlaylist(token: string, playlistId: string, uris: string[]): Promise<void> {
+/** Get all track URIs currently in a playlist (to avoid duplicates). Paginated. */
+export async function getPlaylistTracks(token: string, playlistId: string): Promise<string[]> {
+	return (await getPlaylistTrackItems(token, playlistId)).map((track) => track.uri);
+}
+
+/** Add tracks to a playlist (current endpoint: POST /playlists/{id}/items).
+ *
+ * Items keep the order of `uris` in the playlist. When a position is given,
+ * the first item lands at that zero-based index (0 = top); later chunks are
+ * inserted after the previous chunk so the overall order is preserved.
+ */
+	export async function addTracksToPlaylist(
+	token: string,
+	playlistId: string,
+	uris: string[],
+	position?: number,
+): Promise<void> {
 	if (uris.length === 0) return;
 	// Max 100 items per request
 	for (let i = 0; i < uris.length; i += 100) {
+		const body: { uris: string[]; position?: number } = { uris: uris.slice(i, i + 100) };
+		if (position !== undefined) body.position = position + i;
 		await apiFetch(`/playlists/${playlistId}/items`, {
 			method: 'POST',
-			body: JSON.stringify({ uris: uris.slice(i, i + 100) }),
+			body: JSON.stringify(body),
 		}, token);
 	}
 }

@@ -1,6 +1,15 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanTitle, matchTrack, type SpotifyCandidate } from './lib/match.ts';
+import {
+	parseInsertPosition,
+	planGapInsertions,
+	planGapInsertionsDetailed,
+	resolveInsertionPoint,
+	searchQuery,
+	searchQueryVariants,
+} from './lib/pipeline.ts';
+import { addTracksToPlaylist } from './lib/spotify.ts';
 
 describe('cleanTitle', () => {
 	test('removes official video/audio noise', () => {
@@ -61,5 +70,164 @@ describe('matchTrack', () => {
 		);
 		assert.equal(match?.track.uri, 'd');
 		assert.ok(match && match.score >= 0.65);
+	});
+});
+
+describe('searchQuery', () => {
+	test('removes the artist/title separator dash', () => {
+		assert.equal(searchQuery('Better Hell - DOWN (OFFICIAL MUSIC VIDEO)'), 'Better Hell DOWN');
+		assert.equal(searchQuery('Aerial - The Abyss'), 'Aerial The Abyss');
+		assert.equal(searchQuery('Everaged – Catharsis'), 'Everaged Catharsis');
+	});
+
+	test('preserves meaningful hyphens inside words', () => {
+		assert.equal(searchQuery('Saving Face - Cold Feet/Empty Room'), 'Saving Face Cold Feet/Empty Room');
+		assert.equal(searchQuery('Dear Reckless - Anchors'), 'Dear Reckless Anchors');
+	});
+});
+
+describe('playlist insertion', () => {
+	test('defaults to the top and accepts a non-negative position', () => {
+		assert.equal(parseInsertPosition(undefined), 0);
+		assert.equal(parseInsertPosition('0'), 0);
+		assert.equal(parseInsertPosition('25'), 25);
+		assert.throws(() => parseInsertPosition('-1'));
+		assert.throws(() => parseInsertPosition('1.5'));
+		assert.throws(() => parseInsertPosition('nope'));
+	});
+
+	test('sends one ordered batch to the requested position', async () => {
+		const originalFetch = globalThis.fetch;
+		const bodies: { uris: string[]; position?: number }[] = [];
+		globalThis.fetch = async (_input: any, init?: any) => {
+			bodies.push(JSON.parse(init.body));
+			return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+		};
+		try {
+			await addTracksToPlaylist('token', 'playlist', ['a', 'b', 'c'], 0);
+			await addTracksToPlaylist('token', 'playlist', ['d'], 12);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+
+		assert.deepEqual(bodies, [
+			{ uris: ['a', 'b', 'c'], position: 0 },
+			{ uris: ['d'], position: 12 },
+		]);
+	});
+
+	test('resolves before/after anchors to playlist indices', () => {
+		const tracks = [
+			{ uri: 'spotify:track:a', name: 'Alpha', artists: ['Artist One'] },
+			{ uri: 'spotify:track:b', name: 'Beta', artists: ['Artist Two'] },
+			{ uri: 'spotify:track:c', name: 'Gamma', artists: ['Artist Three'] },
+		];
+		assert.equal(resolveInsertionPoint({ after: 'Artist Two Beta' }, tracks), 2);
+		assert.equal(resolveInsertionPoint({ before: 'Artist Two Beta' }, tracks), 1);
+	});
+
+	test('fails instead of writing when the anchor is missing or ambiguous', () => {
+		const tracks = [
+			{ uri: 'spotify:track:a', name: 'Alpha', artists: ['Artist One'] },
+			{ uri: 'spotify:track:b', name: 'Duplicate', artists: ['A'] },
+			{ uri: 'spotify:track:c', name: 'Duplicate', artists: ['B'] },
+		];
+		assert.throws(() => resolveInsertionPoint({ after: 'Not in playlist' }, tracks));
+		assert.throws(() => resolveInsertionPoint({ after: 'Duplicate' }, tracks), /ambiguous/);
+	});
+
+	test('fills missing tracks between existing neighbours', () => {
+		const playlist = [
+			{ uri: 'spotify:track:a', name: 'Alpha', artists: ['Artist One'] },
+			{ uri: 'spotify:track:b', name: 'Beta', artists: ['Artist Two'] },
+			{ uri: 'spotify:track:c', name: 'Gamma', artists: ['Artist Three'] },
+			{ uri: 'spotify:track:d', name: 'Delta', artists: ['Artist Four'] },
+		];
+		// Channel order: A, B, X, Y, C, Z, D
+		const sequence = [
+			'spotify:track:a',
+			'spotify:track:b',
+			'spotify:track:x',
+			'spotify:track:y',
+			'spotify:track:c',
+			'spotify:track:z',
+			'spotify:track:d',
+		];
+		const plans = planGapInsertions(sequence, playlist);
+		assert.deepEqual(plans, [
+			{ uris: ['spotify:track:z'], position: 3 },
+			{ uris: ['spotify:track:x', 'spotify:track:y'], position: 2 },
+		]);
+	});
+
+	test('fills multiple gaps without shifting later positions', () => {
+		const playlist = [
+			{ uri: 'spotify:track:a', name: 'Alpha', artists: ['Artist One'] },
+			{ uri: 'spotify:track:b', name: 'Beta', artists: ['Artist Two'] },
+			{ uri: 'spotify:track:c', name: 'Gamma', artists: ['Artist Three'] },
+			{ uri: 'spotify:track:d', name: 'Delta', artists: ['Artist Four'] },
+			{ uri: 'spotify:track:e', name: 'Epsilon', artists: ['Artist Five'] },
+		];
+		const sequence = [
+			'spotify:track:a',
+			'spotify:track:x',
+			'spotify:track:b',
+			'spotify:track:c',
+			'spotify:track:y',
+			'spotify:track:d',
+			'spotify:track:e',
+		];
+		const plans = planGapInsertions(sequence, playlist);
+		// Apply from bottom up: first after C, then after A.
+		assert.deepEqual(plans, [
+			{ uris: ['spotify:track:y'], position: 3 },
+			{ uris: ['spotify:track:x'], position: 1 },
+		]);
+	});
+
+	test('places missing tracks at the end and falls back safely when no anchors exist', () => {
+		const playlist = [
+			{ uri: 'spotify:track:a', name: 'Alpha', artists: ['Artist One'] },
+			{ uri: 'spotify:track:b', name: 'Beta', artists: ['Artist Two'] },
+		];
+		assert.deepEqual(
+			planGapInsertions(['spotify:track:a', 'spotify:track:b', 'spotify:track:x'], playlist),
+			[{ uris: ['spotify:track:x'], position: 2 }],
+		);
+		assert.deepEqual(
+			planGapInsertions(['spotify:track:x', 'spotify:track:y'], playlist),
+			[{ uris: ['spotify:track:x', 'spotify:track:y'], position: 0 }],
+		);
+	});
+
+	test('keeps valid gaps when only some playlist anchors are out of order', () => {
+		const playlist = [
+			{ uri: 'spotify:track:a', name: 'Alpha', artists: ['Artist One'] },
+			{ uri: 'spotify:track:b', name: 'Beta', artists: ['Artist Two'] },
+			{ uri: 'spotify:track:c', name: 'Gamma', artists: ['Artist Three'] },
+		];
+		// Channel order says A, B, C; playlist order says A, C, B.
+		const reordered = [playlist[0], playlist[2], playlist[1]];
+		const sequence = ['spotify:track:a', 'spotify:track:x', 'spotify:track:b', 'spotify:track:y', 'spotify:track:c'];
+		const plan = planGapInsertionsDetailed(sequence, reordered);
+		assert.deepEqual(plan.insertions, [
+			{ uris: ['spotify:track:x'], position: 1 },
+		]);
+		assert.deepEqual(plan.unplaced, ['spotify:track:y']);
+	});
+});
+
+describe('searchQueryVariants', () => {
+	test('uses structured artist/track fallback queries', () => {
+		assert.deepEqual(searchQueryVariants('Better Hell - DOWN'), [
+			'artist:"Better Hell" track:"DOWN"',
+		]);
+		assert.deepEqual(searchQueryVariants('Aerial – The Abyss'), [
+			'artist:"Aerial" track:"The Abyss"',
+		]);
+	});
+
+	test('does not invent variants without a separator', () => {
+		assert.deepEqual(searchQueryVariants('Better Hell DOWN'), []);
 	});
 });
