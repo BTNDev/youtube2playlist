@@ -1,0 +1,104 @@
+/**
+ * auth.ts — one-time Spotify login for the youtube2playlist worker.
+ *
+ * Runs a tiny local HTTP server (no dependencies), you log in to Spotify in
+ * the browser, and it captures the refresh token the cron job needs.
+ *
+ * Usage:
+ *   SPOTIFY_CLIENT_ID=xxx SPOTIFY_CLIENT_SECRET=yyy node auth.ts
+ *
+ * 1. Open the printed URL in your browser
+ * 2. Log in and approve the permissions
+ * 3. The script saves tokens to spotify-tokens.json and prints the refresh token
+ * 4. Set it as a Worker secret:  npx wrangler secret put SPOTIFY_REFRESH_TOKEN
+ *
+ * Also set SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET / SPOTIFY_PLAYLIST_ID as
+ * Worker secrets (or vars for the non-secret ones).
+ */
+
+import { createServer } from 'node:http';
+import { writeFileSync } from 'node:fs';
+import { exchangeCodeForTokens } from './lib/spotify.ts';
+
+const CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
+const CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET;
+const PORT = Number(process.env.AUTH_PORT ?? 8888);
+const REDIRECT_URI = `http://127.0.0.1:${PORT}/callback`;
+
+const SCOPES = ['playlist-modify-public', 'playlist-modify-private'].join(' ');
+
+if (!CLIENT_ID || !CLIENT_SECRET) {
+	console.error('Set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET env vars first.');
+	console.error('Create an app at https://developer.spotify.com/dashboard (free).');
+	console.error('Add this redirect URI in the app settings: ' + REDIRECT_URI);
+	process.exit(1);
+}
+
+const authorizeUrl =
+	'https://accounts.spotify.com/authorize?' +
+	new URLSearchParams({
+		response_type: 'code',
+		client_id: CLIENT_ID,
+		scope: SCOPES,
+		redirect_uri: REDIRECT_URI,
+	}).toString();
+
+const server = createServer(async (req, res) => {
+	const url = new URL(req.url ?? '/', `http://127.0.0.1:${PORT}`);
+
+	if (url.pathname === '/' || url.pathname === '/login') {
+		res.writeHead(302, { Location: authorizeUrl });
+		res.end();
+		return;
+	}
+
+	if (url.pathname === '/callback') {
+		const error = url.searchParams.get('error');
+		const code = url.searchParams.get('code');
+		if (error || !code) {
+			res.writeHead(400, { 'Content-Type': 'text/plain' });
+			res.end(`Authorization failed: ${error ?? 'no code'}`);
+			console.error(`Authorization failed: ${error}`);
+			server.close();
+			process.exit(1);
+		}
+
+		try {
+			const tokens = await exchangeCodeForTokens({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET }, code, REDIRECT_URI);
+			writeFileSync(
+				'spotify-tokens.json',
+				JSON.stringify({ refresh_token: tokens.refreshToken, scope: tokens.scope }, null, 2) + '\n',
+			);
+
+			res.writeHead(200, { 'Content-Type': 'text/html' });
+			res.end('<h1>✅ Done!</h1><p>You can close this tab. Check the terminal.</p>');
+
+			console.log('\n=== SUCCESS ===');
+			console.log('Scope granted:', tokens.scope);
+			console.log('Saved to spotify-tokens.json (gitignored)');
+			console.log('\nYour refresh token:\n');
+			console.log(tokens.refreshToken);
+			console.log('\nNext step — set Worker secrets:');
+			console.log('  npx wrangler secret put SPOTIFY_CLIENT_SECRET');
+			console.log('  npx wrangler secret put SPOTIFY_REFRESH_TOKEN');
+			server.close();
+			process.exit(0);
+		} catch (err) {
+			res.writeHead(500, { 'Content-Type': 'text/plain' });
+			res.end('Token exchange failed — see terminal.');
+			console.error('Token exchange failed:', err);
+			server.close();
+			process.exit(1);
+		}
+	}
+
+	res.writeHead(404);
+	res.end();
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+	console.log(`Spotify auth server running — waiting for login`);
+	console.log(`\n1. Open in your browser:\n   http://127.0.0.1:${PORT}\n`);
+	console.log(`(add "${REDIRECT_URI}" as a redirect URI in your Spotify app settings first)`);
+	console.log('Waiting for callback...');
+});
