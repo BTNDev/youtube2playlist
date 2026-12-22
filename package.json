@@ -21,7 +21,7 @@
     "@types/node": "^22.20.8",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
-    "wrangler": "^4.171.0"
+    "wrangler": "^4.176.2"
   },
   "dependencies": {
     "youtubei.js": "^18.3.0"
