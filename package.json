@@ -13,7 +13,8 @@
   "devDependencies": {
     "@types/node": "^17.0.21",
     "@types/spotify-web-api-node": "^5.0.7",
-    "typescript": "^4.6.2"
+    "typescript": "^4.6.2",
+    "wrangler": "^4.171.0"
   },
   "dependencies": {
     "spotify-web-api-node": "^5.0.2",

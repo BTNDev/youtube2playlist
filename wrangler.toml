@@ -1,0 +1,12 @@
+name = "youtube2playlist"
+main = "worker.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Cron schedule: daily at 06:00 UTC. Adjust freely.
+[triggers]
+crons = ["0 6 * * *"]
+
+[vars]
+YOUTUBE_CHANNEL = "UCXuqSBlHAE6Xw-yeJA0Tunw"
+YOUTUBE_PAGES = "1"
