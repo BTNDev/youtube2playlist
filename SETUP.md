@@ -82,7 +82,7 @@ npx cf deploy --dry-run
 
 ```bash
 # Dry run: real YouTube and Spotify reads, no playlist writes
-npm run local -- --limit 3
+npm run local -- --videos 3
 
 # Process the configured channel without a limit
 npm run local

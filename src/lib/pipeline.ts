@@ -258,7 +258,8 @@ export interface StateStore {
 	save(videos: Record<string, string>): Promise<void>;
 }
 
-const STATE_LIMIT = 2000;
+// Large enough for a backfill of a whole channel.
+const STATE_LIMIT = 10_000;
 
 export function parsePages(raw: string | number | undefined): number {
 	const pages = Number(raw ?? 1);
@@ -325,7 +326,9 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 
 	const position = parseInsertPosition(insertPosition);
 
-	const result = await fetchVideos(channel, parsePages(pages));
+	// Infinity means: go on until `limit` videos or the start of the channel.
+	const maxPages = pages === Number.POSITIVE_INFINITY ? pages : parsePages(pages);
+	const result = await fetchVideos(channel, maxPages, limit);
 	if (result.videos.length === 0) {
 		throw new Error(`No videos found for "${channel}" (empty channel, or YouTube changed its page format)`);
 	}
@@ -485,7 +488,7 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 
 	const verb = dryRun ? 'would be added' : 'added';
 	log(`\nDone: ${added} ${verb}, ${skipped} not found, ${alreadyPresent} already present`);
-	if (dryRun) log('Run `npm run local -- --write` to apply these additions.');
+	if (dryRun) log('Run again with --write to apply these additions.');
 	if (failed > 0) {
 		throw new Error(`${failed} video(s) could not be searched; the rest were processed`, { cause: firstError });
 	}

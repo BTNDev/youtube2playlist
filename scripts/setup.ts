@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { parseEnv } from 'node:util';
-import { resolveChannelId, type ResolvedChannel } from '../src/lib/fetch.ts';
+import { getVideoCount, resolveChannelId, type ResolvedChannel } from '../src/lib/fetch.ts';
 import { createPlaylist, getPlaylistTrackItems, refreshUserToken, type SpotifyConfig } from '../src/lib/spotify.ts';
 import {
 	listDeployments,
@@ -252,6 +252,30 @@ async function deleteDeployment(rows: Deployment[]): Promise<void> {
 	console.log(`✓ Deleted ${row.worker}`);
 }
 
+/** Run one channel on this machine, as far back as asked. */
+async function runLocally(): Promise<void> {
+	const names = Object.keys(readChannels());
+	if (names.length === 0) return console.log('Add a channel first.');
+	names.forEach((name, i) => console.log(`  ${i + 1}. ${name}`));
+	const name = names[Number(await ask('Channel to run (0 to cancel)', '0')) - 1];
+	if (!name) return;
+	const total = await getVideoCount(readChannels()[name].channelId).catch(() => undefined);
+	if (total) console.log(`  This channel has ${total}.`);
+	let depth: string[] | undefined;
+	while (!depth) {
+		const answer = (await ask('How many of the newest videos? A number, or "all" to go back to the start', '30')).toLowerCase();
+		if (answer === 'all') depth = ['--all'];
+		else if (/^[1-9]\d*$/.test(answer)) depth = ['--videos', answer];
+	}
+	const write = await confirm('Add matches to the playlist? Answer n for a dry run', 'n');
+
+	spawnSync(
+		'npx',
+		['tsx', '--env-file-if-exists=.env', 'scripts/run-local.ts', '--channel', name, ...depth, ...(write ? ['--write'] : [])],
+		{ stdio: 'inherit' },
+	);
+}
+
 /** Deploy every saved channel again with the current Spotify login. */
 async function redeployAll(spotify: Spotify): Promise<void> {
 	for (const name of Object.keys(readChannels())) {
@@ -292,14 +316,13 @@ async function cloudflareSection(): Promise<void> {
 }
 
 async function channelSection(): Promise<void> {
-	if (!cloudflareAccount()) {
-		console.log('\nLog in under Cloudflare auth first.');
-		return;
-	}
 	for (;;) {
 		const rows = showDeployments();
-		const action = (await ask('\n[a]dd, [d]elete, [r]edeploy all, [b]ack', 'b')).toLowerCase();
-		if (action === 'd') await deleteDeployment(rows);
+		const action = (await ask('\n[a]dd, [d]elete, [r]edeploy all, run [l]ocally, [b]ack', 'b')).toLowerCase();
+		if ((action === 'a' || action === 'd' || action === 'r') && !cloudflareAccount()) {
+			console.log('Log in under Cloudflare auth first.');
+		} else if (action === 'd') await deleteDeployment(rows);
+		else if (action === 'l') await runLocally();
 		else if (action === 'a' || action === 'r') {
 			const { spotify, status } = await checkSpotify();
 			if (!spotify) console.log(`Spotify: ${status}. Log in under Spotify auth first.`);

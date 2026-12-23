@@ -98,12 +98,25 @@ async function resolveChannel(yt: Innertube, arg: string): Promise<any> {
 	throw new Error(`No channel found for "${arg}"`);
 }
 
+/** The channel's video count as YouTube words it, such as "2,755 videos". It
+ * can be a little higher than what the uploads list returns. */
+export async function getVideoCount(channelArg: string): Promise<string | undefined> {
+	const yt = await createInnertube();
+	const about: any = await (await resolveChannel(yt, channelArg)).getAbout();
+	return about?.metadata?.video_count;
+}
+
 /**
  * Fetch videos from a YouTube channel, paginated.
  * @param channelArg UC... channel id, or @handle / channel name
  * @param pages number of result pages to fetch (~30 videos per page)
+ * @param maxVideos stop requesting pages once this many videos are collected
  */
-export async function fetchChannelVideos(channelArg: string, pages = 1): Promise<ChannelVideos> {
+export async function fetchChannelVideos(
+	channelArg: string,
+	pages = 1,
+	maxVideos = Number.POSITIVE_INFINITY,
+): Promise<ChannelVideos> {
 	const yt = await createInnertube();
 	const channel = await resolveChannel(yt, channelArg);
 
@@ -120,6 +133,7 @@ export async function fetchChannelVideos(channelArg: string, pages = 1): Promise
 		const rows = feed.videos.map(parseVideo).filter((r: VideoRow | null) => r !== null) as VideoRow[];
 		videos.push(...rows);
 		more = feed.has_continuation;
+		if (videos.length >= maxVideos) break;
 		if (more && page < pages) {
 			// getContinuation() returns a new feed with the next page of videos
 			feed = await feed.getContinuation();
