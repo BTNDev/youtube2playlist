@@ -6,3 +6,4 @@ spotify-tokens.json
 # Environment variables
 .env
 .state.json
+.DS_Store

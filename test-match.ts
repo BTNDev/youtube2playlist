@@ -13,6 +13,8 @@ import {
 import { addTracksToPlaylist, getPlaylistTrackItems, refreshUserToken, searchTracks } from './lib/spotify.ts';
 import { matchWithClef } from './lib/match.ts';
 import { runPipeline, type PipelineOptions } from './lib/pipeline.ts';
+import { fetchChannelVideos } from './lib/fetch.ts';
+import { loadFixture, replayFetch } from './test/youtube-replay.ts';
 
 describe('track identity dedupe', () => {
 	test('treats different Spotify releases of the same artist and title as one track', () => {
@@ -523,5 +525,20 @@ describe('matchWithClef', () => {
 		const miss = await matchWithClef(ai({ probabilities: { '0': 0.1, not_on_spotify: 0.9 } }), 'Artist - Song', candidates);
 		assert.equal(miss, null);
 		assert.equal((await matchWithClef(ai({ choice: '0' }), 'Artist - Song', candidates))?.track.uri, 'a');
+	});
+});
+
+describe('recorded YouTube responses', () => {
+	test('reads all 3 pages of the Dreambound channel', async (t) => {
+		const fixture = loadFixture('test/fixtures/youtube-dreambound-3p.json.gz');
+		t.mock.method(globalThis, 'fetch', replayFetch(fixture));
+
+		const result = await fetchChannelVideos(fixture.channel, fixture.pages);
+
+		assert.equal(result.channelTitle, 'Dreambound');
+		assert.equal(result.videos.length, 90);
+		assert.equal(new Set(result.videos.map((video) => video.id)).size, 90);
+		assert.ok(result.videos.every((video) => video.title && /^\d+(:\d{2})+$/.test(video.duration)));
+		assert.equal(result.hasMore, true);
 	});
 });
