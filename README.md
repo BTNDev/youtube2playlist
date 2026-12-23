@@ -20,9 +20,9 @@ See [SETUP.md](SETUP.md) for the full local and deployment guide.
 - `npm run auth` — one-time Spotify OAuth login.
 - `npm run fetch -- <channel-id> [pages]` — inspect fetched channel videos.
 - `npm run channel:set -- <channel-name|@handle|UC...>` — resolve a channel and save its ID as `YOUTUBE_CHANNEL` in `.env`.
-- `npm run worker:dev` — run the Cloudflare Worker locally.
-- `npm run worker:deploy` — deploy the Worker.
+- `npm run dev` — run the Cloudflare Worker locally.
+- `npm run deploy` — deploy the Worker.
 
 ## Configuration
 
-Local runs and Worker local development use `.env`; production uses Wrangler secrets. See [SETUP.md](SETUP.md) for details.
+Local runs and Worker local development use `.env`; production uses Worker secrets and [cloudflare.config.ts](cloudflare.config.ts). See [SETUP.md](SETUP.md) for details.

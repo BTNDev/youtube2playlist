@@ -49,7 +49,7 @@ async function main(): Promise<void> {
 
 	console.log(`Channel: ${channelTitle || input}`);
 	console.log(`Saved YOUTUBE_CHANNEL=${channelId} to ${ENV_PATH}`);
-	console.log('The deployed Worker reads wrangler.toml: update [vars] there and redeploy.');
+	console.log('The deployed Worker reads cloudflare.config.ts: update YOUTUBE_CHANNEL there and redeploy.');
 }
 
 main().catch((err: unknown) => {

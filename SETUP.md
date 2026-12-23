@@ -1,6 +1,6 @@
 # YouTube2Playlist setup
 
-The production entry point is `worker.ts`, configured with `.env` locally and Wrangler secrets/vars in production. A plain Node runner is available for local runs.
+The production entry point is `worker.ts`, configured with `.env` locally and Worker secrets and `cloudflare.config.ts` in production. A plain Node runner is available for local runs.
 
 ## Prerequisites
 
@@ -37,7 +37,7 @@ SPOTIFY_PLAYLIST_ID=your_playlist_id
 
 The playlist ID is the ID in the playlist's Spotify URL. `.env` is gitignored; never commit it.
 
-`YOUTUBE_CHANNEL` and `YOUTUBE_PAGES` can be supplied locally here. For deployed Workers, set non-secret values in `wrangler.toml` and secrets with Wrangler.
+`YOUTUBE_CHANNEL` and `YOUTUBE_PAGES` can be supplied locally here. For deployed Workers, set non-secret values in `cloudflare.config.ts` and secrets as described in [Deploy](#5-deploy).
 
 ## 3. Get the Spotify refresh token
 
@@ -63,7 +63,7 @@ npm test
 npm run fetch -- UCXuqSBlHAE6Xw-yeJA0Tunw 1
 
 # Build the Worker without deploying
-npx wrangler deploy --dry-run
+npx cf deploy --dry-run
 ```
 
 ### Plain Node with the real `.env` (no Cloudflare)
@@ -81,14 +81,14 @@ npm run local -- --write
 
 `--write` records matched videos in the gitignored `.state.json`, so songs you remove from the playlist are not added again. Delete the file to forget them.
 
-This entry point does not use Wrangler, Cloudflare Workers, or Workers AI. It loads `.env` with `tsx --env-file=.env` and uses the existing string matcher.
+This entry point does not use the `cf` CLI, Cloudflare Workers, or Workers AI. It loads `.env` with `tsx --env-file=.env` and uses the existing string matcher.
 
 ### Worker demo mode (no Spotify calls, no playlist writes)
 
-Wrangler loads `.env` into the Worker's `env` object by default. Explicitly disable that for a safe demo run:
+`npm run dev` loads `.env` into the Worker's `env` object by default. Explicitly disable that for a safe demo run:
 
 ```bash
-CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false npm run worker:dev -- --test-scheduled --var DEMO_MODE:1
+CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false npm run dev -- -- --test-scheduled --var DEMO_MODE:1
 ```
 
 Then, in another terminal:
@@ -97,6 +97,8 @@ Then, in another terminal:
 curl "http://127.0.0.1:8787/__scheduled?cron=0+6+*+*+*"
 ```
 
+The demo calls Workers AI on your Cloudflare account, even locally, so you need to be signed in and usage counts against your quota. It also warns about missing secrets, which is expected here.
+
 With `DEMO_MODE=1`, the Worker fetches YouTube videos and runs the matching demo with mock candidates. Without it, missing Spotify secrets fail the run.
 
 ### Real scheduled workflow (writes to the configured playlist)
@@ -104,7 +106,7 @@ With `DEMO_MODE=1`, the Worker fetches YouTube videos and runs the matching demo
 Start the Worker with normal `.env` loading and scheduled-test support:
 
 ```bash
-npm run worker:dev -- --test-scheduled
+npm run dev -- -- --test-scheduled
 ```
 
 Trigger the scheduled handler:
@@ -125,44 +127,54 @@ Use a test playlist first. The request is handled by your local Worker, but it c
 
 ## 5. Deploy
 
-Set the secrets:
+Sign in once. `cf` does not reuse a Wrangler login:
 
 ```bash
-npx wrangler secret put SPOTIFY_CLIENT_ID
-npx wrangler secret put SPOTIFY_CLIENT_SECRET
-npx wrangler secret put SPOTIFY_REFRESH_TOKEN
-npx wrangler secret put SPOTIFY_PLAYLIST_ID
+npx cf auth login
 ```
 
-`YOUTUBE_CHANNEL` and `YOUTUBE_PAGES` are non-secret vars in `wrangler.toml`. Do not put client secrets or refresh tokens in `wrangler.toml`.
+`YOUTUBE_CHANNEL` and `YOUTUBE_PAGES` are non-secret values in `cloudflare.config.ts`. Do not put client secrets or refresh tokens in that file.
 
-Optional but recommended: create the `STATE` KV namespace (see `wrangler.toml`), so songs you remove from the playlist are not added again.
-
-Deploy and watch the cron run:
+For the first deploy, create `.env.production` (gitignored) containing only the four secrets: `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN` and `SPOTIFY_PLAYLIST_ID`. Then upload them with the deploy:
 
 ```bash
-npm run worker:deploy
-npx wrangler tail
+npm run deploy -- --secrets-file .env.production
+```
+
+Don't pass `.env` itself: it would also upload `YOUTUBE_CHANNEL` and `YOUTUBE_PAGES` as secrets, overriding `cloudflare.config.ts`.
+
+Later deploys only need `npm run deploy`. To change one secret:
+
+```bash
+npx cf workers secrets update SPOTIFY_REFRESH_TOKEN --worker youtube2playlist
+```
+
+Optional but recommended: create the `STATE` KV namespace (see `cloudflare.config.ts`), so songs you remove from the playlist are not added again.
+
+Watch the cron run:
+
+```bash
+npx cf observability tail --worker youtube2playlist
 ```
 
 ## Configuration reference
 
 | Value | Local Worker | Production Worker |
 | --- | --- | --- |
-| `SPOTIFY_CLIENT_ID` | `.env` | Wrangler secret |
-| `SPOTIFY_CLIENT_SECRET` | `.env` | Wrangler secret |
-| `SPOTIFY_REFRESH_TOKEN` | `.env` | Wrangler secret |
-| `SPOTIFY_PLAYLIST_ID` | `.env` | Wrangler secret or var |
-| `YOUTUBE_CHANNEL` | `.env` or `wrangler.toml` | `wrangler.toml` `[vars]` |
-| `YOUTUBE_PAGES` | `.env` or `wrangler.toml` | `wrangler.toml` `[vars]` |
+| `SPOTIFY_CLIENT_ID` | `.env` | Worker secret |
+| `SPOTIFY_CLIENT_SECRET` | `.env` | Worker secret |
+| `SPOTIFY_REFRESH_TOKEN` | `.env` | Worker secret |
+| `SPOTIFY_PLAYLIST_ID` | `.env` | Worker secret |
+| `YOUTUBE_CHANNEL` | `.env` or `cloudflare.config.ts` | `cloudflare.config.ts` |
+| `YOUTUBE_PAGES` | `.env` or `cloudflare.config.ts` | `cloudflare.config.ts` |
 
 The Worker reads these from its `env` argument. Only standalone scripts such as `auth.ts` read `process.env`; `npm run auth` loads `.env` via `tsx --env-file=.env`.
 
 ## Troubleshooting
 
-- **`Missing Worker secrets` during a real Worker run:** check that all four Spotify values are set in `.env`, then restart `wrangler dev`.
+- **`Missing Worker secrets` during a real Worker run:** check that all four Spotify values are set in `.env`, then restart `npm run dev`.
 - **`refresh token is expired or revoked`:** run `npm run auth` and update the token.
 - **OAuth redirect mismatch:** add `http://127.0.0.1:8888/callback` to the Spotify app settings.
-- **Port 8787 already in use:** stop the other process or pass `--port 8788` to `npm run worker:dev -- --test-scheduled` and use that port in the curl URL.
+- **Port 8787 already in use:** stop the other process or run `npm run dev -- -- --test-scheduled --port 8788` and use that port in the curl URL.
 - **YouTube parser warnings:** youtubei.js may encounter unknown page elements. The fetch helper keeps library `ERROR` logs but suppresses `WARNING` parser noise; a failed fetch or zero videos is still a real problem.
 - **Unexpected playlist additions:** you ran the real scheduled workflow. Use the demo-mode command above for a write-free test.

@@ -2,22 +2,22 @@
  * Cloudflare Worker entry — runs via Cron Triggers.
  *
  * Local testing:
- *   npx wrangler dev --test-scheduled
+ *   npm run dev -- -- --test-scheduled
  *   curl "http://localhost:8787/__scheduled?cron=0+6+*+*+*"
  *
- * Deploy (when ready):
- *   npx wrangler deploy
- *   npx wrangler tail   (watch scheduled run logs)
+ * Deploy (see SETUP.md):
+ *   npm run deploy
+ *   npx cf observability tail --worker youtube2playlist   (watch scheduled run logs)
  *
  * Required Worker secrets/vars:
- *   YOUTUBE_CHANNEL, YOUTUBE_PAGES          (vars, set in wrangler.toml)
- *   SPOTIFY_CLIENT_ID                       (var or secret)
+ *   YOUTUBE_CHANNEL, YOUTUBE_PAGES          (vars, set in cloudflare.config.ts)
+ *   SPOTIFY_CLIENT_ID                       (secret)
  *   SPOTIFY_CLIENT_SECRET                   (secret)
  *   SPOTIFY_REFRESH_TOKEN                   (secret — from one-time `npm run auth` login)
- *   SPOTIFY_PLAYLIST_ID                     (var or secret)
+ *   SPOTIFY_PLAYLIST_ID                     (secret)
  *
  * Optional: a KV namespace bound as STATE stops removed songs from being
- * added again (see wrangler.toml).
+ * added again (see cloudflare.config.ts).
  *
  * Set DEMO_MODE=1 to run the matching demo on mock candidates without Spotify.
  */
@@ -73,7 +73,7 @@ export default {
 	},
 
 	async fetch(_request: Request): Promise<Response> {
-		return new Response('youtube2playlist worker — waiting for cron. See scheduled logs via `wrangler tail`.');
+		return new Response('youtube2playlist worker — waiting for cron. See scheduled logs via `cf observability tail`.');
 	},
 };
 

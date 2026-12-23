@@ -12,10 +12,10 @@
  * 1. Open the printed URL in your browser
  * 2. Log in and approve the permissions
  * 3. The script saves tokens to spotify-tokens.json and prints the refresh token
- * 4. Set it as a Worker secret:  npx wrangler secret put SPOTIFY_REFRESH_TOKEN
+ * 4. Set it as a Worker secret:  npx cf workers secrets update SPOTIFY_REFRESH_TOKEN --worker youtube2playlist
  *
  * Also set SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET / SPOTIFY_PLAYLIST_ID as
- * Worker secrets (or vars for the non-secret ones).
+ * Worker secrets. For the first deploy, see SETUP.md.
  */
 
 import { createServer } from 'node:http';
@@ -103,8 +103,8 @@ const server = createServer(async (req, res) => {
 			console.log('\nYour refresh token:\n');
 			console.log(tokens.refreshToken);
 			console.log('\nNext step — set Worker secrets:');
-			console.log('  npx wrangler secret put SPOTIFY_CLIENT_SECRET');
-			console.log('  npx wrangler secret put SPOTIFY_REFRESH_TOKEN');
+			console.log('  npx cf workers secrets update SPOTIFY_REFRESH_TOKEN --worker youtube2playlist');
+			console.log('(Not deployed yet? Follow the deploy steps in SETUP.md instead.)');
 			server.close();
 			process.exit(0);
 		} catch (err) {
