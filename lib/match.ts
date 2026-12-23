@@ -3,9 +3,9 @@
  * YouTube video title — or decide it doesn't exist on Spotify.
  *
  * Two matching strategies:
- * 1. stringScore() — token/character similarity, runs anywhere (Node, workerd)
- * 2. matchWithEmbeddings() — Cloudflare Workers AI (free tier, 10k neurons/day)
- *    embeddings for semantic similarity, used in the Worker
+ * 1. matchTrack() — token/character similarity, runs anywhere (Node, workerd)
+ * 2. matchWithClef() — Cloudflare's Clef decision model on Workers AI, used in
+ *    the Worker
  */
 
 export interface SpotifyCandidate {
@@ -19,18 +19,22 @@ export interface MatchResult {
 	score: number;
 }
 
+/** Lowercase, strip Latin accents and punctuation. Letters and digits of every
+ * script are kept, so non-Latin names stay distinct. */
+export function normalizeText(value: string): string {
+	return value
+		.toLowerCase()
+		.normalize('NFKD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.replace(/[^\p{L}\p{M}\p{N}&]+/gu, ' ')
+		.trim();
+}
+
 /** Normalize an artist/title identity so different Spotify releases of the
  * same track (single vs album vs deluxe) compare equal. URI-only dedupe is
  * not enough because Spotify assigns different URIs per release. */
 export function trackIdentityKey(track: Pick<SpotifyCandidate, 'name' | 'artists'>): string {
-	const normalize = (value: string) =>
-		value
-			.toLowerCase()
-			.normalize('NFKD')
-			.replace(/[\u0300-\u036f]/g, '')
-			.replace(/[^a-z0-9]+/g, ' ')
-			.trim();
-	return `${normalize(track.name)}\u0000${normalize([...track.artists].sort().join(' '))}`;
+	return `${normalizeText(track.name)}\u0000${normalizeText([...track.artists].sort().join(' '))}`;
 }
 
 /** Map each artist/title identity to the first URI already in the playlist.
@@ -46,12 +50,19 @@ export function buildTrackIdentityMap(
 	return identities;
 }
 
-const EMBEDDING_MODEL = '@cf/baai/bge-base-en-v1.5';
-
 // --- Title cleanup ---
 
-const REMOVED_BRACKET_WORDS =
-	/(?:official\s+)?(?:music\s+)?(?:lyric[s]?\s+)?(?:video|audio|mv|visualizer|visualiser|lyrics?)/i;
+/** A bracket is noise only when every word in it is upload boilerplate, so
+ * "(Bad Audio Remix)" or "(Live at 3K)" survive. */
+const BRACKET_NOISE_WORD =
+	/^(?:official|music|lyrics?|video|audio|mv|m\/v|visuali[sz]er|full|hd|hq|4k|8k|\d{3,4}p|new|the|premiere)$/i;
+
+function isNoiseBracket(bracket: string): boolean {
+	const words = bracket.slice(1, -1).split(/[\s|,+&-]+/).filter(Boolean);
+	// "official" marks boilerplate even next to unknown words ("Official Trailer Video").
+	if (/\bofficial\b.*\b(?:video|audio|mv|visuali[sz]er)\b/i.test(bracket)) return true;
+	return words.every((word) => BRACKET_NOISE_WORD.test(word));
+}
 
 const NOISE_WORDS =
 	/\b(?:4k|8k|hd|hq|mv|m\/v|lyric\s*video|full\s+album|remaster(?:ed)?(?:\s+\d{4})?|audio\s+only|high\s+quality|video\s+official|new\s+official)\b/gi;
@@ -75,16 +86,14 @@ export function cleanTitle(rawTitle: string): string {
 	t = t.replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\u2018\u2019\u02BC]/g, "'").replace(/[\u201C\u201D]/g, '"');
 
 	// Remove bracketed noise: (Official Music Video), [4K], {MV}, (Audio)...
-	t = t.replace(/[([{][^)\]}]*[)\]}]/g, (bracket) => {
-		return REMOVED_BRACKET_WORDS.test(bracket) || /\d{3,4}p|[34]k|hd|hq/i.test(bracket) ? '' : bracket;
-	});
+	t = t.replace(/[([{][^)\]}]*[)\]}]/g, (bracket) => (isNoiseBracket(bracket) ? '' : bracket));
 
 	// Remove bracketed featuring credits that were kept above:
 	// "Song (feat. Artist)" → "Song"
 	t = t.replace(/\s*[([{]\s*(?:ft|feat|featuring|w\/|with)\.?\s+[^)\]}]*[)\]}]/gi, '');
 
 	// Remove unbracketed featuring credits: "Song feat. Artist" → "Song"
-	t = t.replace(/\s+(?:ft|feat|featuring|w\/|with)\.?\s+.*$/i, '');
+	t = t.replace(/\s+(?:ft\.|feat\.?|featuring|ft(?=\s)|w\/)\s*(?!\s*$).*$/i, '');
 
 	// Remove pipe-separated noise segments: "Song | Official Audio"
 	// (only when the title actually has multiple segments)
@@ -112,27 +121,29 @@ export function cleanTitle(rawTitle: string): string {
 // --- String similarity (no dependencies, runs everywhere) ---
 
 function normalizeForCompare(s: string): string {
-	return s
-		.toLowerCase()
-		.replace(/\(.*?\)|\[.*?\]/g, '')
-		.replace(/[^a-z0-9\s&]/g, ' ')
-		.replace(/\s{2,}/g, ' ')
-		.trim();
+	return normalizeText(s.replace(/\(.*?\)|\[.*?\]/g, ''));
 }
 
 function tokenize(s: string): Set<string> {
-	return new Set(normalizeForCompare(s).split(' ').filter((w) => w.length > 1));
+	// Drop stray single Latin letters, but keep digits ("Part 2") and
+	// single-character words in other scripts.
+	return new Set(normalizeForCompare(s).split(' ').filter((w) => w && !/^[a-z&]$/.test(w)));
 }
 
-/** Jaccard-style token overlap, 0..1. Near-identical tokens count as equal
- * so small title/track spelling differences (Dependence/Dependance) do not
- * cause false negatives. */
-function tokenScore(a: string, b: string): number {
-	const ta = [...tokenize(a)];
-	const tb = [...tokenize(b)];
-	if (ta.length === 0 || tb.length === 0) return 0;
+/** Words and numbers that make two otherwise equal titles different recordings. */
+const VERSION_MARKER =
+	/^(?:remix|acoustic|live|instrumental|cover|demo|nightcore|slowed|sped|reimagined|orchestral|piano|unplugged|karaoke|\d+|ii|iii|iv|vi|vii|viii|ix)$/;
 
-	const [small, large] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+function versionMarkers(value: string): string {
+	// Unlike tokenize(), bracketed text counts here: "(Acoustic)" matters.
+	const words = normalizeText(value.replace(/\bremaster(?:ed)?(?:\s+\d{4})?|\b\d{4}\s+remaster(?:ed)?/gi, ''))
+		.split(' ')
+		.filter((word) => VERSION_MARKER.test(word));
+	return [...new Set(words)].sort().join(' ');
+}
+
+/** Number of tokens in `small` that have a near-identical partner in `large`. */
+function countCommon(small: string[], large: string[]): number {
 	const used = new Set<number>();
 	let common = 0;
 
@@ -153,7 +164,31 @@ function tokenScore(a: string, b: string): number {
 		}
 	}
 
-	return common / Math.min(ta.length, tb.length);
+	return common;
+}
+
+/** Jaccard-style token overlap, 0..1. Near-identical tokens count as equal
+ * so small title/track spelling differences (Dependence/Dependance) do not
+ * cause false negatives. */
+function tokenScore(a: string, b: string): number {
+	const ta = [...tokenize(a)];
+	const tb = [...tokenize(b)];
+	if (ta.length === 0 || tb.length === 0) return 0;
+	const [small, large] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+	return countCommon(small, large) / small.length;
+}
+
+/** Reject candidates that are clearly another song or version, whatever their
+ * overall similarity: most of the track name must appear in the video title,
+ * and both must carry the same version markers. */
+function isCompatible(videoTitle: string, candidate: SpotifyCandidate): boolean {
+	const cleaned = cleanTitle(videoTitle);
+	const nameTokens = [...tokenize(candidate.name.replace(/\s+-\s+.*$/, ''))];
+	const titleTokens = [...tokenize(cleaned)];
+	if (nameTokens.length > 0 && countCommon(nameTokens, titleTokens) / nameTokens.length <= 0.5) {
+		return false;
+	}
+	return versionMarkers(cleaned) === versionMarkers(cleanTitle(`${candidate.artists.join(' ')} - ${candidate.name}`));
 }
 
 /** Levenshtein distance normalized to 0..1 similarity. Small strings only. */
@@ -197,6 +232,7 @@ export function matchTrack(
 ): MatchResult | null {
 	let best: MatchResult | null = null;
 	for (const c of candidates) {
+		if (!isCompatible(videoTitle, c)) continue;
 		const score = stringScore(videoTitle, c);
 		if (!best || score > best.score) best = { track: c, score };
 	}
@@ -284,7 +320,7 @@ export async function matchWithClef(
 		}
 
 		// No probabilities shape — maybe a direct chosen option string
-		const chosen: unknown = answer?.value ?? answer?.option ?? answer;
+		const chosen: unknown = answer?.choice ?? answer?.value ?? answer?.option ?? answer;
 		if (typeof chosen === 'string') {
 				if (chosen === CLEF_NOT_FOUND) return null;
 				const idx = Number(chosen);
@@ -298,62 +334,4 @@ export async function matchWithClef(
 		console.error('Clef failed, falling back to string matching:', err);
 	}
 	return matchTrack(videoTitle, candidates);
-}
-
-// --- Cloudflare Workers AI embeddings matching ---
-
-interface AIBinding {
-	run(model: string, inputs: { text: string[] }): Promise<{ data: number[][] }>;
-}
-
-function cosine(a: number[], b: number[]): number {
-	let dot = 0;
-	let na = 0;
-	let nb = 0;
-	for (let i = 0; i < a.length; i++) {
-		dot += a[i] * b[i];
-		na += a[i] * a[i];
-		nb += b[i] * b[i];
-	}
-	if (na === 0 || nb === 0) return 0;
-	return dot / Math.sqrt(na * nb);
-}
-
-/**
- * Semantic match via Workers AI embeddings (free tier).
- * Embeds the cleaned video title and each candidate as "artists - track",
- * picks the highest cosine similarity. Below threshold → null (not on Spotify).
- * Falls back to string matching if the AI binding is unavailable.
- */
-export async function matchWithEmbeddings(
-	ai: AIBinding | undefined,
-	videoTitle: string,
-	candidates: SpotifyCandidate[],
-	threshold = 0.75,
-): Promise<MatchResult | null> {
-	if (!ai || candidates.length === 0) {
-		return matchTrack(videoTitle, candidates);
-	}
-
-	const query = cleanTitle(videoTitle);
-	const candidateStrs = candidates.map((c) => cleanTitle(`${c.artists.join(' ')} - ${c.name}`));
-
-	try {
-		const [queryEmb, candEmb] = await Promise.all([
-			ai.run(EMBEDDING_MODEL, { text: [query] }),
-			ai.run(EMBEDDING_MODEL, { text: candidateStrs }),
-		]);
-
-		const q = queryEmb.data[0];
-		let best: MatchResult | null = null;
-		for (let i = 0; i < candidates.length; i++) {
-			const score = cosine(q, candEmb.data[i]);
-			if (!best || score > best.score) best = { track: candidates[i], score };
-		}
-		if (!best || best.score < threshold) return null;
-		return best;
-	} catch (err) {
-		console.error('Workers AI embeddings failed, falling back to string matching:', err);
-		return matchTrack(videoTitle, candidates);
-	}
 }

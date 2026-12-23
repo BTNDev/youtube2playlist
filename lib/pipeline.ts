@@ -11,7 +11,7 @@ import { fetchChannelVideos } from './fetch.ts';
 import {
 	buildTrackIdentityMap,
 	cleanTitle,
-	matchTrack,
+	normalizeText,
 	stringScore,
 	trackIdentityKey,
 	type MatchResult,
@@ -31,7 +31,6 @@ import {
 export const DEFAULT_CHANNEL = 'UCXuqSBlHAE6Xw-yeJA0Tunw';
 const SEARCH_RESULT_LIMIT = 20;
 const FALLBACK_TRIGGER_SCORE = 0.65;
-const EXISTING_TRACK_MATCH_THRESHOLD = 0.8;
 
 export interface RetrievalResult {
 	query: string;
@@ -67,14 +66,20 @@ function hasPlausibleCandidate(videoTitle: string, candidates: SpotifyCandidate[
 	return candidates.some((candidate) => stringScore(videoTitle, candidate) >= FALLBACK_TRIGGER_SCORE);
 }
 
-/** Find a clear local match in the fetched playlist window before spending
- * Spotify search and AI requests. Returns the canonical playlist track. */
+/** Find an exact "artist title" match in the playlist before spending Spotify
+ * search and AI requests. Deliberately strict: a false hit would skip a new
+ * song for good, while a miss only costs one search. */
 export function findExistingPlaylistTrack(
 	videoTitle: string,
 	playlist: PlaylistTrack[],
 ): PlaylistTrack | undefined {
-	if (playlist.length === 0) return undefined;
-	return matchTrack(cleanTitle(videoTitle), playlist, EXISTING_TRACK_MATCH_THRESHOLD)?.track;
+	const wanted = normalizeText(cleanTitle(videoTitle));
+	if (!wanted) return undefined;
+	return playlist.find((track) =>
+		[track.artists.join(' '), track.artists[0] ?? ''].some(
+			(artists) => artists !== '' && normalizeText(cleanTitle(`${artists} - ${track.name}`)) === wanted,
+		),
+	);
 }
 
 /** Search Spotify, falling back to dash-free/structured queries only when the
@@ -212,11 +217,7 @@ export function planGapInsertions(
 }
 
 function normalizeTrackKey(value: string): string {
-	return value
-		.toLowerCase()
-		.replace(/[([{][^)\]}]*[)\]}]/g, '')
-		.replace(/[^a-z0-9]+/g, ' ')
-		.trim();
+	return normalizeText(value.replace(/[([{][^)\]}]*[)\]}]/g, ''));
 }
 
 /** Resolve a playlist anchor to a zero-based insertion index. Throws when the

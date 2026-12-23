@@ -74,6 +74,58 @@ describe('cleanTitle', () => {
 	});
 });
 
+describe('review regressions: title cleanup and matching', () => {
+	test('keeps "with" and "ft" that belong to the song title', () => {
+		for (const title of [
+			'Dance With Me',
+			'Artist - Stay With Me',
+			'Artist - Alive With The Glory',
+			'Artist - Left w/',
+		]) {
+			assert.equal(cleanTitle(title), title);
+		}
+	});
+
+	test('keeps brackets that only contain a noise word by accident', () => {
+		assert.equal(cleanTitle('Artist - Song (Bad Audio Remix)'), 'Artist - Song (Bad Audio Remix)');
+		assert.equal(cleanTitle('Artist - Song (Live at 3K)'), 'Artist - Song (Live at 3K)');
+		assert.equal(cleanTitle('Artist - Song (Official 4K Video)'), 'Artist - Song');
+		assert.equal(cleanTitle('Artist - Song [HD]'), 'Artist - Song');
+	});
+
+	const one = (artist: string, name: string) => [{ uri: 'x', name, artists: [artist] }];
+	const different: [string, string, string][] = [
+		['Band - Part 1', 'Band', 'Part 2'],
+		['Artist - Song Name', 'Artist', 'Song Name II'],
+		['Artist - Home', 'Artist', 'Hope'],
+		['Imminence - Ghost', 'Imminence', 'Ghost - Remix'],
+		['Artist - Song (Acoustic)', 'Artist', 'Song'],
+		['Artist - Song', 'Artist', 'Song - Acoustic'],
+	];
+
+	test('neither matcher nor pre-check accepts another song or version', () => {
+		for (const [video, artist, name] of different) {
+			assert.equal(matchTrack(video, one(artist, name)), null, `${video} vs ${name}`);
+			assert.equal(findExistingPlaylistTrack(video, one(artist, name)), undefined, `${video} vs ${name}`);
+		}
+	});
+
+	test('still matches versions and remasters that agree', () => {
+		assert.ok(matchTrack('Artist - Song (Acoustic)', one('Artist', 'Song - Acoustic')));
+		assert.ok(matchTrack('Artist - Song', one('Artist', 'Song - Remastered 2011')));
+		assert.ok(findExistingPlaylistTrack('Artist - Song (Acoustic)', one('Artist', 'Song - Acoustic')));
+	});
+
+	test('keeps non-Latin text', () => {
+		assert.notEqual(
+			trackIdentityKey({ name: 'Группа крови', artists: ['Кино'] }),
+			trackIdentityKey({ name: 'Звезда', artists: ['Ария'] }),
+		);
+		assert.ok(matchTrack('Кино - Группа крови', one('Кино', 'Группа крови')));
+		assert.equal(matchTrack('米津玄師 - Lemon', one('Other', 'Lemon')), null);
+	});
+});
+
 describe('matchTrack', () => {
 	const candidates: SpotifyCandidate[] = [
 		{ uri: 'a', name: 'Song Name', artists: ['Artist'] },
