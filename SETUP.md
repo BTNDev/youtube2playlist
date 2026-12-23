@@ -1,10 +1,10 @@
 # YouTube2Playlist setup
 
-The production entry point is `worker.ts`, configured with `.env` locally and Worker secrets and `cloudflare.config.ts` in production. A plain Node runner is available for local runs.
+The production entry point is `src/worker.ts`, configured with `.env` locally and Worker secrets and `cloudflare.config.ts` in production. A plain Node runner is available for local runs.
 
 ## Prerequisites
 
-- Node.js 22+
+- Node.js 24+
 - npm
 - A Spotify Developer app
 - A Cloudflare account only when deploying
@@ -47,7 +47,7 @@ npm run auth
 
 Open <http://127.0.0.1:8888>, approve access, then copy the refresh token printed in the terminal into `SPOTIFY_REFRESH_TOKEN` in `.env`. The token is also written to the gitignored `spotify-tokens.json`.
 
-The npm script runs `tsx --env-file=.env auth.ts`; no dotenv package is needed.
+The npm script runs `tsx --env-file=.env scripts/auth.ts`; no dotenv package is needed.
 
 Spotify refresh tokens expire **six months** after you authorize. Then run `npm run auth` again and update `SPOTIFY_REFRESH_TOKEN` in `.env` and in the Worker secrets.
 
@@ -168,7 +168,7 @@ npx cf observability tail --worker youtube2playlist
 | `YOUTUBE_CHANNEL` | `.env` or `cloudflare.config.ts` | `cloudflare.config.ts` |
 | `YOUTUBE_PAGES` | `.env` or `cloudflare.config.ts` | `cloudflare.config.ts` |
 
-The Worker reads these from its `env` argument. Only standalone scripts such as `auth.ts` read `process.env`; `npm run auth` loads `.env` via `tsx --env-file=.env`.
+The Worker reads these from its `env` argument. Only standalone scripts such as `scripts/auth.ts` read `process.env`; `npm run auth` loads `.env` via `tsx --env-file=.env`.
 
 ## Troubleshooting
 

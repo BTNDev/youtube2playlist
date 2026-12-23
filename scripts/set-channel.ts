@@ -10,7 +10,7 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { resolveChannelId } from '../lib/fetch.ts';
+import { resolveChannelId } from '../src/lib/fetch.ts';
 
 const ENV_PATH = resolve(process.cwd(), '.env');
 const EXAMPLE_ENV_PATH = resolve(process.cwd(), '.env.example');

@@ -23,6 +23,13 @@ See [SETUP.md](SETUP.md) for the full local and deployment guide.
 - `npm run dev` — run the Cloudflare Worker locally.
 - `npm run deploy` — deploy the Worker.
 
+## Layout
+
+- `src/` — the Worker (`worker.ts`), shared code (`lib/`) and bundle shims (`shims/`).
+- `scripts/` — command-line tools run on your machine.
+- `test/` — `*.test.ts` files, with `helpers/` and `fixtures/`.
+- `cloudflare.config.ts` — Worker settings; `wrangler.config.ts` — how it is bundled.
+
 ## Configuration
 
 Local runs and Worker local development use `.env`; production uses Worker secrets and [cloudflare.config.ts](cloudflare.config.ts). See [SETUP.md](SETUP.md) for details.

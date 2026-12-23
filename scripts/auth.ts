@@ -21,7 +21,7 @@
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, writeFileSync } from 'node:fs';
-import { exchangeCodeForTokens } from './lib/spotify.ts';
+import { exchangeCodeForTokens } from '../src/lib/spotify.ts';
 
 const CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
 const CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET;

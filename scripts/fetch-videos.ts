@@ -1,18 +1,18 @@
 /**
- * CLI wrapper around lib/fetch.ts — runs directly with Node.js (v22+).
+ * CLI wrapper around src/lib/fetch.ts.
  *
  * Usage:
- *   node fetch-videos.ts <channel-id-or-name> [pages]
+ *   npm run fetch -- <channel-id-or-name> [pages]
  *
  * Examples:
- *   node fetch-videos.ts UCXuqSBlHAE6Xw-yeJA0Tunw 3
- *   node fetch-videos.ts "@LofiGirl" 2
+ *   npm run fetch -- UCXuqSBlHAE6Xw-yeJA0Tunw 3
+ *   npm run fetch -- "@LofiGirl" 2
  *
  * <channel-id-or-name>: a UC... channel id, or a @handle / channel name.
  * [pages]: number of result pages to fetch (default 1, ~30 videos per page).
  */
 
-import { fetchChannelVideos } from './lib/fetch.ts';
+import { fetchChannelVideos } from '../src/lib/fetch.ts';
 
 function pad(str: string, len: number): string {
 	return str.slice(0, len).padEnd(len);
@@ -21,7 +21,7 @@ function pad(str: string, len: number): string {
 async function main(): Promise<void> {
 	const arg = process.argv[2];
 	if (!arg) {
-		console.error('Usage: node fetch-videos.ts <channel-id-or-name> [pages]');
+		console.error('Usage: npm run fetch -- <channel-id-or-name> [pages]');
 		process.exit(1);
 	}
 	const pages = Math.max(1, Number(process.argv[3]) || 1);

@@ -6,9 +6,9 @@
 
 import { writeFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
-import { fetchChannelVideos } from '../lib/fetch.ts';
-import { parsePages } from '../lib/pipeline.ts';
-import { requestKey, type YoutubeFixture } from '../test/youtube-replay.ts';
+import { fetchChannelVideos } from '../src/lib/fetch.ts';
+import { parsePages } from '../src/lib/pipeline.ts';
+import { requestKey, type YoutubeFixture } from '../test/helpers/youtube-replay.ts';
 
 /** Visitor ids, tracking data and playback URLs (which contain the caller's IP
  * address); the parser does not need them. */

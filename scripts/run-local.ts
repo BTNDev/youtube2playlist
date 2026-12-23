@@ -16,9 +16,9 @@
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
-import { matchTrack } from '../lib/match.ts';
-import { DEFAULT_CHANNEL, parseInsertPosition, parsePages, runPipeline, type StateStore } from '../lib/pipeline.ts';
-import type { PlaylistInsertionPoint } from '../lib/spotify.ts';
+import { matchTrack } from '../src/lib/match.ts';
+import { DEFAULT_CHANNEL, parseInsertPosition, parsePages, runPipeline, type StateStore } from '../src/lib/pipeline.ts';
+import type { PlaylistInsertionPoint } from '../src/lib/spotify.ts';
 
 function fileState(path: string, playlistId: string): StateStore {
 	const readAll = async (): Promise<Record<string, Record<string, string>>> => {

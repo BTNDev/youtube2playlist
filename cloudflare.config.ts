@@ -7,7 +7,7 @@ export default defineConfig({
 		compatibilityFlags: [
 			"nodejs_compat",
 		],
-		entrypoint: "worker.ts",
+		entrypoint: "src/worker.ts",
 		// This Worker is cron-only; no public Worker URL or preview/version URLs.
 		workersDev: false,
 		previewUrls: false,

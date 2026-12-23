@@ -4,7 +4,7 @@
  *
  * Only what we need:
  *  - app token (client credentials) for search
- *  - user token refresh (authorization code flow, token obtained once via auth.ts)
+ *  - user token refresh (authorization code flow, token obtained once via scripts/auth.ts)
  *  - search tracks
  *  - add tracks to a playlist (POST /playlists/{id}/items)
  *
@@ -100,7 +100,7 @@ export async function refreshUserToken(
 	return { accessToken: json.access_token, refreshToken: json.refresh_token };
 }
 
-/** Exchange an authorization code for tokens (used by auth.ts, one-time setup). */
+/** Exchange an authorization code for tokens (used by scripts/auth.ts, one-time setup). */
 export async function exchangeCodeForTokens(
 	config: SpotifyConfig,
 	code: string,

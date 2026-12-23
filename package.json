@@ -2,23 +2,24 @@
   "name": "youtube2playlist",
   "version": "1.0.0",
   "description": "",
-  "main": "worker.ts",
+  "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
-  "build": "npx tsc",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "auth": "tsx --env-file=.env auth.ts",
-    "fetch": "tsx fetch-videos.ts",
+    "auth": "tsx --env-file=.env scripts/auth.ts",
+    "fetch": "tsx scripts/fetch-videos.ts",
     "channel:set": "tsx scripts/set-channel.ts",
-    "test": "node --import tsx --test test-match.ts",
+    "test": "node --test 'test/**/*.test.ts'",
     "debug:match": "tsx --env-file=.env scripts/debug-match.ts",
     "local": "tsx --env-file=.env scripts/run-local.ts",
     "deploy": "cf deploy",
     "dev": "cf dev",
     "build": "cf build",
-    "cf-typegen": "cf workers types"
+    "cf-typegen": "cf workers types",
+    "test:watch": "node --test --watch 'test/**/*.test.ts'",
+    "test:coverage": "node --test --experimental-test-coverage 'test/**/*.test.ts'"
   },
   "author": "",
   "license": "ISC",

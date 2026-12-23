@@ -7,9 +7,9 @@
  * Prints the exact Spotify query, structured fallback (if used), every
  * candidate with its score, and the final match decision. Loads the real .env via --env-file.
  */
-import { stringScore, matchTrack } from '../lib/match.ts';
-import { retrieveCandidates, searchQuery } from '../lib/pipeline.ts';
-import { getAppToken } from '../lib/spotify.ts';
+import { stringScore, matchTrack } from '../src/lib/match.ts';
+import { retrieveCandidates, searchQuery } from '../src/lib/pipeline.ts';
+import { getAppToken } from '../src/lib/spotify.ts';
 
 async function main(): Promise<void> {
 	const title = process.argv[2] ?? 'Saving Face - Dependence (feat. Chris Gallagher of DXWNSIDES)';
