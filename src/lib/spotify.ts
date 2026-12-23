@@ -7,6 +7,7 @@
  *  - user token refresh (authorization code flow, token obtained once via scripts/auth.ts)
  *  - search tracks
  *  - add tracks to a playlist (POST /playlists/{id}/items)
+ *  - create a playlist, used by `npm run setup` (POST /me/playlists)
  *
  * 2026-12: the old /playlists/{id}/tracks endpoints are deprecated; /items is current.
  */
@@ -218,6 +219,12 @@ export async function getPlaylistTrackItems(
 /** Get all track URIs currently in a playlist (to avoid duplicates). Paginated. */
 export async function getPlaylistTracks(token: string, playlistId: string): Promise<string[]> {
 	return (await getPlaylistTrackItems(token, playlistId)).map((track) => track.uri);
+}
+
+/** Create an empty playlist for the logged-in user and return its id. */
+export async function createPlaylist(token: string, name: string, isPublic = false): Promise<string> {
+	const json = await apiFetch('/me/playlists', { method: 'POST', body: JSON.stringify({ name, public: isPublic }) }, token);
+	return json.id;
 }
 
 /** Add tracks to a playlist (current endpoint: POST /playlists/{id}/items).

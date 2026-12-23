@@ -5,7 +5,8 @@ spotify-tokens.json
 **/*.js.map
 # Environment variables
 .env
-.env.production
+.env.*
+channels.json
 .state.json
 .DS_Store
 

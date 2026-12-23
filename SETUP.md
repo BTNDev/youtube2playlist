@@ -9,6 +9,18 @@ The production entry point is `src/worker.ts`, configured with `.env` locally an
 - A Spotify Developer app
 - A Cloudflare account only when deploying
 
+## Guided setup
+
+`npm run setup` has three sections: Spotify auth, Cloudflare auth, and channels and playlists, where you list, add, delete and redeploy. Together they cover the steps below. You still need a Spotify app (step 1). When adding a channel, you can use an existing playlist or type `new` to create one.
+
+Each channel becomes its own Worker, `youtube2playlist-<name>`. Channels are saved in `channels.json`, and secrets in a gitignored `.env.<name>` per channel. Every six months, renew the login under Spotify auth and accept the offer to redeploy.
+
+To redeploy one channel after a code change:
+
+```bash
+npm run deploy -- --mode <name>
+```
+
 ## 1. Create the Spotify app
 
 In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard):

@@ -11,19 +11,10 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { resolveChannelId } from '../src/lib/fetch.ts';
+import { setEnvValue } from './lib/setup-helpers.ts';
 
 const ENV_PATH = resolve(process.cwd(), '.env');
 const EXAMPLE_ENV_PATH = resolve(process.cwd(), '.env.example');
-
-export function setEnvValue(contents: string, key: string, value: string): string {
-	const line = `${key}=${value}`;
-	const assignment = new RegExp(`^(\\s*(?:export\\s+)?${key}\\s*=).*$`, 'm');
-	if (assignment.test(contents)) {
-		return contents.replace(assignment, `$1${value}`);
-	}
-	const separator = contents.length === 0 || contents.endsWith('\n') ? '' : '\n';
-	return `${contents}${separator}${line}\n`;
-}
 
 async function loadEnvTemplate(): Promise<string> {
 	try {

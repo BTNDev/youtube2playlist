@@ -4,6 +4,10 @@ Fetch the latest uploads from a YouTube channel, match them to Spotify tracks, a
 
 ## Setup
 
+To deploy one or more channels, run `npm run setup`: it has sections for the Spotify login, the Cloudflare login, and channels and playlists (one Worker per channel).
+
+Manual setup:
+
 1. Create a Spotify app and add `http://127.0.0.1:8888/callback` as a redirect URI.
 2. Copy `.env.example` to `.env` and fill in the Spotify credentials.
 3. Run `npm run auth` once to obtain the refresh token.
@@ -17,6 +21,7 @@ See [SETUP.md](SETUP.md) for the full local and deployment guide.
 - `npm run local -- --write` — run and add matched tracks to the playlist.
 - `npm run debug:match -- "Artist - Song"` — inspect the Spotify query, candidate scores, and match decision.
 - `npm test` — run the matching tests with Node's test runner.
+- `npm run setup` — Spotify and Cloudflare login, and channel Workers.
 - `npm run auth` — one-time Spotify OAuth login.
 - `npm run fetch -- <channel-id> [pages]` — inspect fetched channel videos.
 - `npm run channel:set -- <channel-name|@handle|UC...>` — resolve a channel and save its ID as `YOUTUBE_CHANNEL` in `.env`.

@@ -8,6 +8,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "setup": "tsx scripts/setup.ts",
     "auth": "tsx --env-file=.env scripts/auth.ts",
     "fetch": "tsx scripts/fetch-videos.ts",
     "channel:set": "tsx scripts/set-channel.ts",
