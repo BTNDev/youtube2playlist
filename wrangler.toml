@@ -15,6 +15,12 @@ invocation_logs = true
 [ai]
 binding = "AI"
 
+# Optional: remembers processed videos so songs you remove are not re-added.
+# Create with `npx wrangler kv namespace create STATE`, then uncomment.
+# [[kv_namespaces]]
+# binding = "STATE"
+# id = "<id printed by the command>"
+
 # Cron schedule: daily at 06:00 UTC. Adjust freely.
 [triggers]
 crons = ["0 6 * * *"]

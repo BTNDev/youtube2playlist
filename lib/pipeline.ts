@@ -29,7 +29,7 @@ import {
 } from './spotify.ts';
 
 export const DEFAULT_CHANNEL = 'UCXuqSBlHAE6Xw-yeJA0Tunw';
-const SEARCH_RESULT_LIMIT = 20;
+const SEARCH_RESULT_LIMIT = 10; // Spotify's maximum since 2026
 const FALLBACK_TRIGGER_SCORE = 0.65;
 
 export interface RetrievalResult {
@@ -108,7 +108,7 @@ export async function retrieveCandidates(
 }
 
 export function parseInsertPosition(raw: string | number | undefined): number {
-	const position = raw === undefined ? 0 : Number(raw);
+	const position = raw === undefined ? 0 : String(raw).trim() === '' ? NaN : Number(raw);
 	if (!Number.isInteger(position) || position < 0) {
 		throw new Error('Playlist insert position must be a non-negative integer');
 	}
@@ -143,7 +143,7 @@ export function planGapInsertionsDetailed(
 ): GapInsertionPlan {
 	const positionByUri = new Map<string, number>();
 	for (let i = 0; i < playlist.length; i++) {
-		if (!positionByUri.has(playlist[i].uri)) positionByUri.set(playlist[i].uri, i);
+		if (!positionByUri.has(playlist[i].uri)) positionByUri.set(playlist[i].uri, playlist[i].position ?? i);
 	}
 
 	// YouTube can contain the same track twice; only insert the first match.
@@ -248,7 +248,24 @@ export function resolveInsertionPoint(
 		throw new Error(`Playlist anchor is ambiguous: "${query}"\n${choices}`);
 	}
 
-	return matches[0].index + (point.after ? 1 : 0);
+	return (matches[0].track.position ?? matches[0].index) + (point.after ? 1 : 0);
+}
+
+/** Remembers which track each video was matched to, so that a song the user
+ * removes from the playlist is not added again. */
+export interface StateStore {
+	load(): Promise<Record<string, string>>;
+	save(videos: Record<string, string>): Promise<void>;
+}
+
+const STATE_LIMIT = 2000;
+
+export function parsePages(raw: string | number | undefined): number {
+	const pages = Number(raw ?? 1);
+	if (!Number.isInteger(pages) || pages < 1) {
+		throw new Error('YOUTUBE_PAGES must be a positive integer');
+	}
+	return pages;
 }
 
 export interface PipelineOptions {
@@ -275,6 +292,9 @@ export interface PipelineOptions {
 	/** Maximum videos to process after fetching. */
 	limit?: number;
 	log?: (message: string) => void;
+	state?: StateStore;
+	/** Replaceable for tests. */
+	fetchVideos?: typeof fetchChannelVideos;
 }
 
 export interface PipelineResult {
@@ -299,11 +319,16 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		explicitInsertion = false,
 		limit = Number.POSITIVE_INFINITY,
 		log = console.log,
+		state,
+		fetchVideos = fetchChannelVideos,
 	} = options;
 
 	const position = parseInsertPosition(insertPosition);
 
-	const result = await fetchChannelVideos(channel, pages);
+	const result = await fetchVideos(channel, parsePages(pages));
+	if (result.videos.length === 0) {
+		throw new Error(`No videos found for "${channel}" (empty channel, or YouTube changed its page format)`);
+	}
 	const videos = result.videos.slice(0, limit);
 	log(`Channel: ${result.channelTitle} (${result.channelId}) — ${result.videos.length} videos`);
 	log(`Processing ${videos.length} video(s)\n`);
@@ -311,12 +336,15 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 	// App token for search; user token for playlist reads/writes.
 	const appToken = await getAppToken(spotify);
 	const userTokens = await refreshUserToken(spotify, refreshToken);
-	const existingTracks = await getPlaylistTrackItems(userTokens.accessToken, playlistId, videos.length);
+	const existingTracks = await getPlaylistTrackItems(userTokens.accessToken, playlistId);
 	// Dedupe by artist/title, not just URI: Spotify has multiple releases (and
 	// therefore multiple URIs) for the same song, which used to slip past the
 	// URI check and get added again on a later run.
 	const knownIdentities = buildTrackIdentityMap(existingTracks);
-	log(`Fetched ${existingTracks.length} newest playlist track(s) for duplicate checks\n`);
+	log(`Fetched ${existingTracks.length} playlist track(s) for duplicate checks\n`);
+	const known = state ? await state.load() : {};
+	const playlistUris = new Set(existingTracks.map((track) => track.uri));
+	const resolved: Record<string, string> = {};
 
 	let insertionPosition = position;
 	if (insertionPoint) {
@@ -332,7 +360,23 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 	const matchedSequence: string[] = [];
 	const matchedTitles: string[] = [];
 
+	let failed = 0;
+	let firstError: unknown;
+
 	for (const video of videos) {
+		const knownUri = known[video.id];
+		if (knownUri) {
+			if (playlistUris.has(knownUri)) {
+				matchedSequence.push(knownUri);
+				matchedTitles.push(video.title);
+				alreadyPresent++;
+			} else {
+				log(`- removed from playlist earlier, not re-adding: "${video.title}"`);
+				skipped++;
+			}
+			continue;
+		}
+
 		// If the cleaned video title clearly matches a track in the fetched
 		// playlist window, reuse that anchor and skip the Spotify search and
 		// AI match entirely.
@@ -340,12 +384,23 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		if (existing) {
 			matchedSequence.push(existing.uri);
 			matchedTitles.push(video.title);
+			resolved[video.id] = existing.uri;
 			log(`= already in playlist: ${existing.artists.join(', ')} — ${existing.name}`);
 			alreadyPresent++;
 			continue;
 		}
 
-		const retrieval = await retrieveCandidates(appToken, video.title);
+		let retrieval: RetrievalResult;
+		try {
+			retrieval = await retrieveCandidates(appToken, video.title);
+		} catch (error) {
+			failed++;
+			firstError ??= error;
+			log(`✗ search failed: "${video.title}": ${error instanceof Error ? error.message : String(error)}`);
+			// Still rate limited after retries: write what we have and stop.
+			if ((error as { status?: number }).status === 429) break;
+			continue;
+		}
 		if (retrieval.fallbackQuery) {
 			log(`↻ fallback query: "${retrieval.query}" → "${retrieval.fallbackQuery}"`);
 		}
@@ -370,6 +425,7 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		if (canonicalUri) {
 			matchedSequence.push(canonicalUri);
 			matchedTitles.push(title);
+			resolved[video.id] = canonicalUri;
 			log(`= already in playlist: ${label}`);
 			alreadyPresent++;
 			continue;
@@ -381,6 +437,7 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		matchedUris.push(candidate.track.uri);
 		matchedSequence.push(candidate.track.uri);
 		matchedTitles.push(title);
+		resolved[video.id] = candidate.track.uri;
 		if (dryRun) {
 			log(`+ would add (${candidate.score.toFixed(2)}): ${label}  ← "${video.title}"`);
 		} else {
@@ -417,9 +474,21 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		for (const title of labels) log(`  - ${title}`);
 	}
 
+	if (state && !dryRun) {
+		// Unplaced tracks were not added, so they must be tried again.
+		const unplaced = new Set(gapPlan.unplaced);
+		const entries = Object.entries({ ...known, ...resolved }).filter(
+			([videoId, uri]) => known[videoId] !== undefined || !unplaced.has(uri),
+		);
+		await state.save(Object.fromEntries(entries.slice(-STATE_LIMIT)));
+	}
+
 	const verb = dryRun ? 'would be added' : 'added';
 	log(`\nDone: ${added} ${verb}, ${skipped} not found, ${alreadyPresent} already present`);
 	if (dryRun) log('Run `npm run local -- --write` to apply these additions.');
+	if (failed > 0) {
+		throw new Error(`${failed} video(s) could not be searched; the rest were processed`, { cause: firstError });
+	}
 
 	return { fetched: result.videos.length, processed: videos.length, added, skipped, alreadyPresent };
 }

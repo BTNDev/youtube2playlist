@@ -7,14 +7,37 @@
  *   npm run local -- --position 12 # insert new tracks at playlist index 12
  *   npm run local -- --write      # actually add matched tracks to the playlist
  *
+ * --write also records matched videos in .state.json, so songs you remove from
+ * the playlist are not added again. Delete the file to forget them.
+ *
  * Loads the real .env through `tsx --env-file=.env`; no dotenv package or
  * Wrangler is involved. Without a Workers AI binding, matching uses the
  * existing string-based fallback.
  */
 
+import { readFile, writeFile } from 'node:fs/promises';
 import { matchTrack } from '../lib/match.ts';
-import { DEFAULT_CHANNEL, parseInsertPosition, runPipeline } from '../lib/pipeline.ts';
+import { DEFAULT_CHANNEL, parseInsertPosition, parsePages, runPipeline, type StateStore } from '../lib/pipeline.ts';
 import type { PlaylistInsertionPoint } from '../lib/spotify.ts';
+
+function fileState(path: string, playlistId: string): StateStore {
+	const readAll = async (): Promise<Record<string, Record<string, string>>> => {
+		try {
+			return JSON.parse(await readFile(path, 'utf8'));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+			throw error;
+		}
+	};
+	return {
+		load: async () => (await readAll())[playlistId] ?? {},
+		save: async (videos) => {
+			const all = await readAll();
+			all[playlistId] = videos;
+			await writeFile(path, JSON.stringify(all, null, 2) + '\n', 'utf8');
+		},
+	};
+}
 
 interface Options {
 	write: boolean;
@@ -42,7 +65,9 @@ function parseArgs(argv: string[]): Options {
 			}
 			limit = value;
 		} else if (arg === '--position') {
-			position = parseInsertPosition(argv[++i]);
+			const value = argv[++i];
+			if (value === undefined) throw new Error('--position requires a number');
+			position = parseInsertPosition(value);
 		} else if (arg === '--before' || arg === '--after') {
 			const value = argv[++i];
 			if (!value) throw new Error(`${arg} requires an existing playlist track`);
@@ -74,10 +99,7 @@ async function main(): Promise<void> {
 		position !== undefined || before || after ? { position, before, after } : undefined;
 	const explicitInsertion = position !== undefined || before !== undefined || after !== undefined;
 	const channel = process.env.YOUTUBE_CHANNEL ?? DEFAULT_CHANNEL;
-	const pages = Number(process.env.YOUTUBE_PAGES ?? 1);
-	if (!Number.isInteger(pages) || pages < 1) {
-		throw new Error('YOUTUBE_PAGES must be a positive integer');
-	}
+	const pages = parsePages(process.env.YOUTUBE_PAGES);
 
 	console.log(`Mode: ${write ? 'WRITE — matched tracks will be added' : 'dry run — no playlist writes'}`);
 	console.log(`Channel: ${channel} (${pages} page(s))`);
@@ -98,6 +120,7 @@ async function main(): Promise<void> {
 		},
 		refreshToken: requiredEnv('SPOTIFY_REFRESH_TOKEN'),
 		playlistId: requiredEnv('SPOTIFY_PLAYLIST_ID'),
+		state: fileState('.state.json', requiredEnv('SPOTIFY_PLAYLIST_ID')),
 		match: async (title, candidates) => matchTrack(title, candidates),
 		dryRun: !write,
 		limit,

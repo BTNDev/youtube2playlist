@@ -10,7 +10,9 @@ import {
 	searchQueryVariants,
 	findExistingPlaylistTrack,
 } from './lib/pipeline.ts';
-import { addTracksToPlaylist, getPlaylistTrackItems } from './lib/spotify.ts';
+import { addTracksToPlaylist, getPlaylistTrackItems, refreshUserToken, searchTracks } from './lib/spotify.ts';
+import { matchWithClef } from './lib/match.ts';
+import { runPipeline, type PipelineOptions } from './lib/pipeline.ts';
 
 describe('track identity dedupe', () => {
 	test('treats different Spotify releases of the same artist and title as one track', () => {
@@ -237,7 +239,7 @@ describe('playlist insertion', () => {
 		}
 
 		assert.deepEqual(urls, [
-			'https://api.spotify.com/v1/playlists/playlist/tracks?limit=30',
+			'https://api.spotify.com/v1/playlists/playlist/items?limit=30',
 		]);
 	});
 
@@ -374,5 +376,152 @@ describe('searchQueryVariants', () => {
 
 	test('does not invent variants without a separator', () => {
 		assert.deepEqual(searchQueryVariants('Better Hell DOWN'), []);
+	});
+});
+
+async function withFetch<T>(handler: (url: string, init: any) => Response, run: () => Promise<T>): Promise<T> {
+	const original = globalThis.fetch;
+	globalThis.fetch = async (input: any, init?: any) => handler(String(input), init);
+	try {
+		return await run();
+	} finally {
+		globalThis.fetch = original;
+	}
+}
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+	new Response(JSON.stringify(body), { status, headers });
+
+describe('spotify client', () => {
+	test('keeps real playlist positions across entries without track data', async () => {
+		const track = (uri: string) => ({ uri, name: uri, artists: [] });
+		const tracks = await withFetch(
+			() => json({ items: [{ item: track('a') }, { item: null }, { track: track('b') }], next: null }),
+			() => getPlaylistTrackItems('token', 'playlist'),
+		);
+		assert.deepEqual(tracks.map((t) => [t.uri, t.position]), [['a', 0], ['b', 2]]);
+		assert.deepEqual(planGapInsertions(['x', 'b'], tracks), [{ uris: ['x'], position: 2 }]);
+		assert.equal(resolveInsertionPoint({ after: 'b' }, tracks), 3);
+	});
+
+	test('retries a rate-limited request', async () => {
+		let calls = 0;
+		await withFetch(
+			() => (++calls === 1 ? json({}, 429, { 'Retry-After': '0' }) : json({ tracks: { items: [] } })),
+			() => searchTracks('token', 'q'),
+		);
+		assert.equal(calls, 2);
+	});
+
+	test('does not repeat a write that may already have been applied', async () => {
+		let calls = 0;
+		await assert.rejects(
+			withFetch(() => (calls++, json({}, 502)), () => addTracksToPlaylist('token', 'playlist', ['a'])),
+		);
+		assert.equal(calls, 1);
+	});
+
+	test('explains an expired refresh token', async () => {
+		await assert.rejects(
+			withFetch(
+				() => json({ error: 'invalid_grant' }, 400),
+				() => refreshUserToken({ clientId: 'i', clientSecret: 's' }, 'r'),
+			),
+			/npm run auth/,
+		);
+	});
+});
+
+describe('runPipeline', () => {
+	const video = (id: string, title: string) => ({ id, title, duration: '', views: '', published: '' });
+
+	async function run(
+		titles: string[],
+		options: { saved?: Record<string, string>; dryRun?: boolean; failSearch?: string } = {},
+	) {
+		const added: string[] = [];
+		let stored: Record<string, string> | undefined;
+		const pipeline: PipelineOptions = {
+			channel: 'c',
+			pages: 1,
+			spotify: { clientId: 'i', clientSecret: 's' },
+			refreshToken: 'r',
+			playlistId: 'p',
+			dryRun: options.dryRun,
+			log: () => {},
+			match: async (title, candidates) => matchTrack(title, candidates),
+			state: {
+				load: async () => options.saved ?? {},
+				save: async (videos) => void (stored = videos),
+			},
+			fetchVideos: async () => ({
+				channelId: 'c',
+				channelTitle: 'c',
+				hasMore: false,
+				videos: titles.map((title, i) => video(`v${i}`, title)),
+			}),
+		};
+		const result = await withFetch(
+			(url, init) => {
+				if (url.includes('/api/token')) return json({ access_token: 't' });
+				if (url.includes('/search')) {
+					const q = new URL(url).searchParams.get('q')!;
+					if (options.failSearch && q.includes(options.failSearch)) return json({}, 400);
+					const name = q.split(' ')[1];
+					return json({ tracks: { items: [{ uri: `new:${name}`, name, artists: [{ name: 'Band' }] }] } });
+				}
+				if (init.method === 'POST') {
+					added.push(...JSON.parse(init.body).uris);
+					return json({});
+				}
+				return json({ items: [{ item: { uri: 'old', name: 'Old', artists: [{ name: 'Band' }] } }], next: null });
+			},
+			() => runPipeline(pipeline).then(
+				(value) => ({ value, error: undefined }),
+				(error: Error) => ({ value: undefined, error }),
+			),
+		);
+		return { ...result, added, stored };
+	}
+
+	test('adds only new tracks and records matched videos', async () => {
+		const out = await run(['Band - Fresh', 'Band - Old']);
+		assert.deepEqual(out.added, ['new:Fresh']);
+		assert.deepEqual(out.stored, { v0: 'new:Fresh', v1: 'old' });
+	});
+
+	test('does not re-add a track the user removed', async () => {
+		const out = await run(['Band - Fresh'], { saved: { v0: 'new:Fresh' } });
+		assert.deepEqual(out.added, []);
+	});
+
+	test('a dry run writes neither the playlist nor the state', async () => {
+		const out = await run(['Band - Fresh'], { dryRun: true });
+		assert.deepEqual(out.added, []);
+		assert.equal(out.stored, undefined);
+	});
+
+	test('one failed search does not lose the others, and the run still fails', async () => {
+		const out = await run(['Band - Broken', 'Band - Fresh'], { failSearch: 'Broken' });
+		assert.deepEqual(out.added, ['new:Fresh']);
+		assert.match(out.error!.message, /1 video/);
+	});
+
+	test('fails loudly when YouTube returns nothing', async () => {
+		const out = await run([]);
+		assert.match(out.error!.message, /No videos found/);
+	});
+});
+
+describe('matchWithClef', () => {
+	const candidates = [{ uri: 'a', name: 'Song', artists: ['Artist'] }];
+	const ai = (match: unknown) => ({ run: async () => ({ answers: { match } }) });
+
+	test('follows the model answer', async () => {
+		const hit = await matchWithClef(ai({ probabilities: { '0': 0.9, not_on_spotify: 0.1 } }), 'Artist - Song', candidates);
+		assert.equal(hit?.track.uri, 'a');
+		const miss = await matchWithClef(ai({ probabilities: { '0': 0.1, not_on_spotify: 0.9 } }), 'Artist - Song', candidates);
+		assert.equal(miss, null);
+		assert.equal((await matchWithClef(ai({ choice: '0' }), 'Artist - Song', candidates))?.track.uri, 'a');
 	});
 });

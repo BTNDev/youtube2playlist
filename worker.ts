@@ -16,31 +16,46 @@
  *   SPOTIFY_REFRESH_TOKEN                   (secret — from one-time `npm run auth` login)
  *   SPOTIFY_PLAYLIST_ID                     (var or secret)
  *
- * Without the Spotify credentials the worker still fetches videos and runs
- * the matching demo on mock candidates.
+ * Optional: a KV namespace bound as STATE stops removed songs from being
+ * added again (see wrangler.toml).
+ *
+ * Set DEMO_MODE=1 to run the matching demo on mock candidates without Spotify.
  */
 
 import { fetchChannelVideos } from './lib/fetch.ts';
 import { cleanTitle, matchWithClef, type SpotifyCandidate } from './lib/match.ts';
-import { DEFAULT_CHANNEL, runPipeline } from './lib/pipeline.ts';
+import { DEFAULT_CHANNEL, parsePages, runPipeline, type StateStore } from './lib/pipeline.ts';
+
+function kvState(kv: KVNamespace, playlistId: string): StateStore {
+	const key = `videos:${playlistId}`;
+	return {
+		load: async () => (await kv.get<Record<string, string>>(key, 'json')) ?? {},
+		save: (videos) => kv.put(key, JSON.stringify(videos)),
+	};
+}
 
 export default {
 	async scheduled(controller: ScheduledController, env: any, _ctx: ExecutionContext): Promise<void> {
 		const channel = env.YOUTUBE_CHANNEL ?? DEFAULT_CHANNEL;
-		const pages = Number(env.YOUTUBE_PAGES ?? 1);
+		const pages = parsePages(env.YOUTUBE_PAGES);
 
 		console.log(`[cron ${controller.cron}] fetching videos for ${channel} (${pages} page/s)`);
 
-		const spotifyReady = Boolean(
-			env.SPOTIFY_CLIENT_ID &&
-			env.SPOTIFY_CLIENT_SECRET &&
-			env.SPOTIFY_REFRESH_TOKEN &&
-			env.SPOTIFY_PLAYLIST_ID,
-		);
-		if (!spotifyReady) {
-			console.log('Spotify credentials not set — running matching demo with mock candidates.\n');
+		if (env.DEMO_MODE === '1') {
+			console.log('DEMO_MODE — running matching demo with mock candidates.\n');
 			await demoMatching(env, channel, pages);
 			return;
+		}
+
+		const missing = [
+			'SPOTIFY_CLIENT_ID',
+			'SPOTIFY_CLIENT_SECRET',
+			'SPOTIFY_REFRESH_TOKEN',
+			'SPOTIFY_PLAYLIST_ID',
+		].filter((name) => !env[name]);
+		if (missing.length > 0) {
+			// Throw so the cron run is recorded as failed.
+			throw new Error(`Missing Worker secrets: ${missing.join(', ')}`);
 		}
 
 		await runPipeline({
@@ -53,6 +68,7 @@ export default {
 			refreshToken: env.SPOTIFY_REFRESH_TOKEN,
 			playlistId: env.SPOTIFY_PLAYLIST_ID,
 			match: (title, candidates) => matchWithClef(env.AI, title, candidates),
+			state: env.STATE ? kvState(env.STATE, env.SPOTIFY_PLAYLIST_ID) : undefined,
 		});
 	},
 

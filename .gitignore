@@ -5,3 +5,4 @@ spotify-tokens.json
 **/*.js.map
 # Environment variables
 .env
+.state.json

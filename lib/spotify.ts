@@ -8,7 +8,7 @@
  *  - search tracks
  *  - add tracks to a playlist (POST /playlists/{id}/items)
  *
- * 2026-12: the old /playlists/{id}/tracks endpoint is deprecated; /items is current.
+ * 2026-12: the old /playlists/{id}/tracks endpoints are deprecated; /items is current.
  */
 
 import type { SpotifyCandidate } from './match.ts';
@@ -26,17 +26,56 @@ function basicAuth(clientId: string, clientSecret: string): string {
 	return `Basic ${btoa(`${clientId}:${clientSecret}`)}`;
 }
 
+const REQUEST_TIMEOUT_MS = 15_000;
+const MAX_ATTEMPTS = 3;
+/** Longer waits are not worth holding a cron run open for. */
+const MAX_RETRY_AFTER_SECONDS = 30;
+
+/** fetch with a timeout and bounded retries. A 429 was not processed, so it is
+ * always safe to repeat; 5xx and network errors may have been applied, so
+ * they are only retried for idempotent requests. */
+async function fetchWithRetry(url: string, init: RequestInit, idempotent: boolean): Promise<Response> {
+	for (let attempt = 1; ; attempt++) {
+		let waitMs = 500 * attempt;
+		try {
+			const res = await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+			if (res.status === 429) {
+				const retryAfter = Number(res.headers.get('Retry-After') ?? '1');
+				if (attempt >= MAX_ATTEMPTS || !(retryAfter <= MAX_RETRY_AFTER_SECONDS)) return res;
+				waitMs = retryAfter * 1000;
+			} else if (res.status < 500 || !idempotent || attempt >= MAX_ATTEMPTS) {
+				return res;
+			}
+		} catch (err) {
+			if (!idempotent || attempt >= MAX_ATTEMPTS) throw err;
+		}
+		await new Promise((resolve) => setTimeout(resolve, waitMs));
+	}
+}
+
 async function postForm(url: string, body: Record<string, string>, auth: string): Promise<any> {
-	const res = await fetch(url, {
-		method: 'POST',
-		headers: {
-			Authorization: auth,
-			'Content-Type': 'application/x-www-form-urlencoded',
+	const res = await fetchWithRetry(
+		url,
+		{
+			method: 'POST',
+			headers: {
+				Authorization: auth,
+				'Content-Type': 'application/x-www-form-urlencoded',
+			},
+			body: new URLSearchParams(body).toString(),
 		},
-		body: new URLSearchParams(body).toString(),
-	});
+		// An authorization code can only be used once.
+		body.grant_type !== 'authorization_code',
+	);
 	if (!res.ok) {
-		throw new Error(`Spotify auth failed: ${res.status} ${await res.text()}`);
+		const detail = await res.text();
+		if (body.grant_type === 'refresh_token' && detail.includes('invalid_grant')) {
+			throw new Error(
+				'Spotify refresh token is expired or revoked (they last 6 months). ' +
+					'Run `npm run auth` and update SPOTIFY_REFRESH_TOKEN in .env and in the Worker secrets.',
+			);
+		}
+		throw new Error(`Spotify auth failed: ${res.status} ${detail}`);
 	}
 	return await res.json();
 }
@@ -86,14 +125,18 @@ interface ApiError extends Error {
 }
 
 async function apiFetch(path: string, init: RequestInit, token: string): Promise<any> {
-	const res = await fetch(`${API_URL}${path}`, {
-		...init,
-		headers: {
-			Authorization: `Bearer ${token}`,
-			'Content-Type': 'application/json',
-			...(init.headers ?? {}),
+	const res = await fetchWithRetry(
+		`${API_URL}${path}`,
+		{
+			...init,
+			headers: {
+				Authorization: `Bearer ${token}`,
+				'Content-Type': 'application/json',
+				...(init.headers ?? {}),
+			},
 		},
-	});
+		(init.method ?? 'GET') === 'GET',
+	);
 
 	if (res.status === 429) {
 		const retry = Number(res.headers.get('Retry-After') ?? '1');
@@ -130,6 +173,9 @@ export interface PlaylistTrack {
 	uri: string;
 	name: string;
 	artists: string[];
+	/** Zero-based index in the real playlist, which can differ from the array
+	 * index because entries without track data are left out. */
+	position?: number;
 }
 
 export interface PlaylistInsertionPoint {
@@ -147,15 +193,19 @@ export async function getPlaylistTrackItems(
 ): Promise<PlaylistTrack[]> {
 	const tracks: PlaylistTrack[] = [];
 	if (limit <= 0) return tracks;
-	let next: string | null = `/playlists/${playlistId}/tracks?limit=${Math.min(100, limit)}`;
+	let next: string | null = `/playlists/${encodeURIComponent(playlistId)}/items?limit=${Math.min(100, limit)}`;
+	let position = 0;
 	while (next && tracks.length < limit) {
 		const json = await apiFetch(next.startsWith('/') ? next : next.replace(API_URL, ''), { method: 'GET' }, token);
 		for (const item of json?.items ?? []) {
-			if (!item?.track?.uri) continue;
+			const index = position++;
+			const track = item?.item ?? item?.track;
+			if (!track?.uri) continue;
 			tracks.push({
-				uri: item.track.uri,
-				name: item.track.name ?? '',
-				artists: (item.track.artists ?? []).map((a: any) => a.name),
+				uri: track.uri,
+				name: track.name ?? '',
+				artists: (track.artists ?? []).map((a: any) => a.name),
+				position: index,
 			});
 			if (tracks.length >= limit) break;
 		}
@@ -187,7 +237,7 @@ export async function getPlaylistTracks(token: string, playlistId: string): Prom
 	for (let i = 0; i < uris.length; i += 100) {
 		const body: { uris: string[]; position?: number } = { uris: uris.slice(i, i + 100) };
 		if (position !== undefined) body.position = position + i;
-		await apiFetch(`/playlists/${playlistId}/items`, {
+		await apiFetch(`/playlists/${encodeURIComponent(playlistId)}/items`, {
 			method: 'POST',
 			body: JSON.stringify(body),
 		}, token);
