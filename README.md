@@ -18,7 +18,7 @@ See [SETUP.md](SETUP.md) for the full local and deployment guide.
 ## Commands
 
 - `npm run local` — plain Node dry-run using `.env`, no Cloudflare tooling.
-- `npm run local -- --channel <name> --videos 100` — run a saved channel on its newest 100 videos; `--all` goes back to the first upload.
+- `npm run local -- --channel <name> --videos 100` — run a saved channel on its newest 100 videos; `--all` goes back to the first upload. Each local run saves its log and unmatched videos in `logs/`.
 - `npm run local -- --write` — run and add matched tracks to the playlist.
 - `npm run debug:match -- "Artist - Song"` — inspect the Spotify query, candidate scores, and match decision.
 - `npm test` — run the matching tests with Node's test runner.

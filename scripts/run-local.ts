@@ -9,6 +9,9 @@
  *   npm run local -- --write      # actually add matched tracks to the playlist
  *   npm run local -- --channel <name>  # a channel added by `npm run setup`
  *
+ * Each run saves its output to logs/<channel>-<time>.log, and the videos with
+ * no Spotify match to logs/<channel>-<time>-unmatched.txt.
+ *
  * --write also records matched videos in .state.json, so songs you remove from
  * the playlist are not added again. Delete the file to forget them.
  *
@@ -17,6 +20,7 @@
  * existing string-based fallback.
  */
 
+import { appendFileSync, mkdirSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import { matchTrack } from '../src/lib/match.ts';
@@ -117,6 +121,14 @@ function requiredEnv(name: string): string {
 	return value;
 }
 
+/** Set once a run starts; written line by line so a stopped run keeps them. */
+let logPath: string | undefined;
+
+function log(message: string): void {
+	console.log(message);
+	if (logPath) appendFileSync(logPath, `${message}\n`);
+}
+
 async function main(): Promise<void> {
 	const options = parseArgs(process.argv.slice(2));
 	const { write, limit, position, before, after } = options;
@@ -130,15 +142,22 @@ async function main(): Promise<void> {
 	const pages = options.all || limit !== Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : parsePages(process.env.YOUTUBE_PAGES);
 	if (options.all && limit !== Number.POSITIVE_INFINITY) throw new Error('Use only one of --videos or --all');
 
-	console.log(`Mode: ${write ? 'WRITE — matched tracks will be added' : 'dry run — no playlist writes'}`);
+	mkdirSync('logs', { recursive: true });
+	const time = new Date().toISOString().slice(0, 19).replace(/:/g, '-');
+	const base = `logs/${options.channel ?? 'default'}-${time}`;
+	logPath = `${base}.log`;
+	const unmatchedPath = `${base}-unmatched.txt`;
+	let unmatched = 0;
+
+	log(`Mode: ${write ? 'WRITE — matched tracks will be added' : 'dry run — no playlist writes'}`);
 	const depth = options.all ? 'all videos' : Number.isFinite(limit) ? `newest ${limit} videos` : `${pages} page(s)`;
-	console.log(`Channel: ${channel} (${depth})`);
+	log(`Channel: ${channel} (${depth})`);
 	if (explicitInsertion) {
-		console.log(`Insert position: ${insertPosition}`);
-		if (insertionPoint?.before) console.log(`Insert before: ${insertionPoint.before}`);
-		if (insertionPoint?.after) console.log(`Insert after: ${insertionPoint.after}`);
+		log(`Insert position: ${insertPosition}`);
+		if (insertionPoint?.before) log(`Insert before: ${insertionPoint.before}`);
+		if (insertionPoint?.after) log(`Insert after: ${insertionPoint.after}`);
 	} else {
-		console.log('Insert mode: fill gaps between existing playlist tracks');
+		log('Insert mode: fill gaps between existing playlist tracks');
 	}
 
 	await runPipeline({
@@ -157,10 +176,20 @@ async function main(): Promise<void> {
 		insertPosition,
 		insertionPoint,
 		explicitInsertion,
+		log,
+		onUnmatched: (video) => {
+			unmatched++;
+			appendFileSync(unmatchedPath, `${video.title}\thttps://youtu.be/${video.id}\n`);
+		},
+	}).finally(() => {
+		log(`\nLog saved to ${logPath}`);
+		if (unmatched > 0) log(`${unmatched} unmatched video(s) saved to ${unmatchedPath}`);
 	});
 }
 
 main().catch((err: unknown) => {
-	console.error(err instanceof Error ? err.message : String(err));
+	const message = err instanceof Error ? err.message : String(err);
+	console.error(message);
+	if (logPath) appendFileSync(logPath, `${message}\n`);
 	process.exit(1);
 });

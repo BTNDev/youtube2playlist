@@ -293,6 +293,8 @@ export interface PipelineOptions {
 	/** Maximum videos to process after fetching. */
 	limit?: number;
 	log?: (message: string) => void;
+	/** Called for each video that got no Spotify track, as soon as it is known. */
+	onUnmatched?: (video: { id: string; title: string }) => void;
 	state?: StateStore;
 	/** Replaceable for tests. */
 	fetchVideos?: typeof fetchChannelVideos;
@@ -320,6 +322,7 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		explicitInsertion = false,
 		limit = Number.POSITIVE_INFINITY,
 		log = console.log,
+		onUnmatched,
 		state,
 		fetchVideos = fetchChannelVideos,
 	} = options;
@@ -399,6 +402,7 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		} catch (error) {
 			failed++;
 			firstError ??= error;
+			onUnmatched?.(video);
 			log(`✗ search failed: "${video.title}": ${error instanceof Error ? error.message : String(error)}`);
 			// Still rate limited after retries: write what we have and stop.
 			if ((error as { status?: number }).status === 429) break;
@@ -410,6 +414,7 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		const candidates = retrieval.candidates;
 		if (candidates.length === 0) {
 			log(`∅ no search results: "${video.title}"`);
+			onUnmatched?.(video);
 			skipped++;
 			continue;
 		}
@@ -417,6 +422,7 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 		const candidate = await match(video.title, candidates);
 		if (!candidate) {
 			log(`∅ not on Spotify: "${video.title}"`);
+			onUnmatched?.(video);
 			skipped++;
 			continue;
 		}
