@@ -88,9 +88,17 @@ function cf(args: string[]): boolean {
 	return spawnSync('npx', ['cf', ...args], { stdio: 'inherit' }).status === 0;
 }
 
+// `cf` is slow to start, so its answers are kept until setup changes them.
+let knownAccount: string | undefined;
+let knownWorkers: string[] | undefined;
+
 /** The Cloudflare email when logged in. `whoami` exits 0 even when logged out,
  * so read its answer. */
 function cloudflareAccount(): string | undefined {
+	return (knownAccount ??= fetchCloudflareAccount());
+}
+
+function fetchCloudflareAccount(): string | undefined {
 	const { stdout } = spawnSync('npx', ['cf', 'auth', 'whoami', '--json'], { encoding: 'utf8' });
 	try {
 		const answer = JSON.parse(stdout) as { authenticated: boolean; email?: string };
@@ -179,6 +187,10 @@ async function askPlaylist(accessToken: string, suggestedName: string): Promise<
 
 /** Workers on the account, or undefined when they cannot be listed. */
 function deployedWorkers(): string[] | undefined {
+	return (knownWorkers ??= fetchWorkers());
+}
+
+function fetchWorkers(): string[] | undefined {
 	const { stdout } = spawnSync(
 		'npx',
 		['cf', 'workers', 'scripts', 'search', '--name', WORKER_PREFIX, '--per-page', '100'],
@@ -210,7 +222,9 @@ function showDeployments(): Deployment[] {
 
 function deploy(name: string): boolean {
 	const ok = cf(['deploy', '--mode', name, '--secrets-file', `.env.${name}`]);
-	if (!ok) console.log(`✗ Deploy failed for ${WORKER_PREFIX}-${name}`);
+	const worker = `${WORKER_PREFIX}-${name}`;
+	if (!ok) console.log(`✗ Deploy failed for ${worker}`);
+	else if (knownWorkers && !knownWorkers.includes(worker)) knownWorkers.push(worker);
 	return ok;
 }
 
@@ -243,6 +257,7 @@ async function deleteDeployment(rows: Deployment[]): Promise<void> {
 		console.log('✗ Delete failed, nothing was removed locally');
 		return;
 	}
+	knownWorkers = knownWorkers?.filter((worker) => worker !== row.worker);
 	if (row.name) {
 		const channels = readChannels();
 		delete channels[row.name];
@@ -310,8 +325,11 @@ async function cloudflareSection(): Promise<void> {
 		const action = (await ask('[l]og in or switch account, log [o]ut, [b]ack', 'b')).toLowerCase();
 		if (action === 'l') cf(['auth', 'login']);
 		else if (action === 'o') {
-			if (await confirm('Log out of Cloudflare on this machine?', 'n')) cf(['auth', 'logout']);
+			if (!(await confirm('Log out of Cloudflare on this machine?', 'n'))) continue;
+			cf(['auth', 'logout']);
 		} else return;
+		// The account may have changed, and with it the Workers.
+		knownAccount = knownWorkers = undefined;
 	}
 }
 
@@ -341,7 +359,8 @@ async function main(): Promise<void> {
 		const count = Object.keys(readChannels()).length;
 		console.log('\nyoutube2playlist setup');
 		console.log(`  1. Spotify auth — ${status}`);
-		console.log(`  2. Cloudflare auth — ${cloudflareAccount() ?? 'not logged in'}`);
+		// Only show what is already known: asking would delay the menu.
+		console.log(`  2. Cloudflare auth${knownAccount ? ` — ${knownAccount}` : ''}`);
 		console.log(`  3. Channels and playlists — ${count} saved`);
 		const choice = (await ask('\nChoose 1-3 or [q]uit', 'q')).toLowerCase();
 		if (choice === 'q') return;
