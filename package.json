@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "",
   "main": "worker.ts",
+  "engines": {
+    "node": ">=22"
+  },
   "build": "npx tsc",
   "scripts": {
     "typecheck": "tsc --noEmit",
