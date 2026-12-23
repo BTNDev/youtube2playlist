@@ -76,6 +76,9 @@ function createInnertube(): Promise<Innertube> {
 	// Wrap fetch in an arrow so `this` stays bound (workerd throws
 	// "Illegal invocation" when youtubei.js calls its stored fetch reference)
 	return Innertube.create({
+		// The player script is only needed to play or download videos, and
+		// analysing it cost about half of a run's CPU time.
+		retrieve_player: false,
 		fetch: (input: any, init?: any) => fetch(input, init),
 	});
 }
