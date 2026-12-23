@@ -19,7 +19,8 @@
  */
 
 import { createServer } from 'node:http';
-import { writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, writeFileSync } from 'node:fs';
 import { exchangeCodeForTokens } from './lib/spotify.ts';
 
 const CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
@@ -36,6 +37,9 @@ if (!CLIENT_ID || !CLIENT_SECRET) {
 	process.exit(1);
 }
 
+// Ties the callback to this login attempt, so another page cannot feed us a code.
+const STATE = randomBytes(16).toString('hex');
+
 const authorizeUrl =
 	'https://accounts.spotify.com/authorize?' +
 	new URLSearchParams({
@@ -43,6 +47,7 @@ const authorizeUrl =
 		client_id: CLIENT_ID,
 		scope: SCOPES,
 		redirect_uri: REDIRECT_URI,
+		state: STATE,
 	}).toString();
 
 const server = createServer(async (req, res) => {
@@ -55,6 +60,12 @@ const server = createServer(async (req, res) => {
 	}
 
 	if (url.pathname === '/callback') {
+		if (url.searchParams.get('state') !== STATE) {
+			// Not our login: ignore it and keep waiting.
+			res.writeHead(400, { 'Content-Type': 'text/plain' });
+			res.end('Invalid state');
+			return;
+		}
 		const error = url.searchParams.get('error');
 		const code = url.searchParams.get('code');
 		if (error || !code) {
@@ -67,10 +78,20 @@ const server = createServer(async (req, res) => {
 
 		try {
 			const tokens = await exchangeCodeForTokens({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET }, code, REDIRECT_URI);
+			const authorizedAt = new Date();
+			const expiresAt = new Date(authorizedAt);
+			expiresAt.setMonth(expiresAt.getMonth() + 6);
 			writeFileSync(
 				'spotify-tokens.json',
-				JSON.stringify({ refresh_token: tokens.refreshToken, scope: tokens.scope }, null, 2) + '\n',
+				JSON.stringify(
+					{ refresh_token: tokens.refreshToken, scope: tokens.scope, authorized_at: authorizedAt.toISOString() },
+					null,
+					2,
+				) + '\n',
+				{ mode: 0o600 },
 			);
+			// `mode` only applies to new files.
+			chmodSync('spotify-tokens.json', 0o600);
 
 			res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
 			res.end('<h1>✅ Done!</h1><p>You can close this tab. Check the terminal.</p>');
@@ -78,6 +99,7 @@ const server = createServer(async (req, res) => {
 			console.log('\n=== SUCCESS ===');
 			console.log('Scope granted:', tokens.scope);
 			console.log('Saved to spotify-tokens.json (gitignored)');
+			console.log(`Refresh token expires around ${expiresAt.toDateString()} — set a reminder to run this again.`);
 			console.log('\nYour refresh token:\n');
 			console.log(tokens.refreshToken);
 			console.log('\nNext step — set Worker secrets:');

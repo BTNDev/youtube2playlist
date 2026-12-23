@@ -42,10 +42,14 @@ async function main(): Promise<void> {
 
 	const { channelId, channelTitle } = await resolveChannelId(input);
 	const env = await loadEnvTemplate();
-	await writeFile(ENV_PATH, setEnvValue(env, 'YOUTUBE_CHANNEL', channelId), 'utf8');
+	await writeFile(ENV_PATH, setEnvValue(env, 'YOUTUBE_CHANNEL', channelId), {
+		encoding: 'utf8',
+		mode: 0o600,
+	});
 
 	console.log(`Channel: ${channelTitle || input}`);
 	console.log(`Saved YOUTUBE_CHANNEL=${channelId} to ${ENV_PATH}`);
+	console.log('The deployed Worker reads wrangler.toml: update [vars] there and redeploy.');
 }
 
 main().catch((err: unknown) => {

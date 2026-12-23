@@ -5,7 +5,10 @@
  * No process/console dependencies — returns structured data.
  */
 
-import { Innertube } from 'youtubei.js';
+import { Innertube, Log } from 'youtubei.js';
+
+// Parser warnings about unknown page elements are noise; keep errors.
+Log.setLevel(Log.Level.ERROR);
 
 const CHANNEL_ID_RE = /^UC[\w-]{22}$/;
 
@@ -60,7 +63,7 @@ export async function resolveChannelId(channelArg: string): Promise<ResolvedChan
 	const channelId: string | undefined = CHANNEL_ID_RE.test(channelArg)
 		? channelArg
 		: channel.channelId ?? channel.header?.id ?? channel.metadata?.external_id;
-	if (!channelId) {
+	if (!channelId || !CHANNEL_ID_RE.test(channelId)) {
 		throw new Error(`Could not resolve a channel id for "${channelArg}"`);
 	}
 	return {
