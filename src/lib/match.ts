@@ -22,9 +22,10 @@ export interface MatchResult {
 /** Lowercase, strip Latin accents and punctuation. Letters and digits of every
  * script are kept, so non-Latin names stay distinct. */
 export function normalizeText(value: string): string {
+	// Decompose first: styled letters such as "ℒ" become capitals.
 	return value
-		.toLowerCase()
 		.normalize('NFKD')
+		.toLowerCase()
 		.replace(/[\u0300-\u036f]/g, '')
 		.replace(/[^\p{L}\p{M}\p{N}&]+/gu, ' ')
 		.trim();
@@ -55,10 +56,13 @@ export function buildTrackIdentityMap(
 /** A bracket is noise only when every word in it is upload boilerplate, so
  * "(Bad Audio Remix)" or "(Live at 3K)" survive. */
 const BRACKET_NOISE_WORD =
-	/^(?:official|music|lyrics?|video|audio|mv|m\/v|visuali[sz]er|full|hd|hq|4k|8k|\d{3,4}p|new|the|premiere)$/i;
+	/^(?:official|offical|music|lyrics?|video|audio|visual|amv|mv|m\/v|visuali[sz]er|full|hd|hq|4k|8k|\d{3,4}p|new|the|premiere|w\/)$/i;
 
 function isNoiseBracket(bracket: string): boolean {
+	// Producer credits are not part of the track name.
+	if (/^.\s*prod(?:\.|\b)/i.test(bracket)) return true;
 	const words = bracket.slice(1, -1).split(/[\s|,+&-]+/).filter(Boolean);
+	// "(AMV w/ Lyrics)" would otherwise be cut as a featuring credit.
 	// "official" marks boilerplate even next to unknown words ("Official Trailer Video").
 	if (/\bofficial\b.*\b(?:video|audio|mv|visuali[sz]er)\b/i.test(bracket)) return true;
 	return words.every((word) => BRACKET_NOISE_WORD.test(word));
@@ -92,8 +96,15 @@ export function cleanTitle(rawTitle: string): string {
 	// "Song (feat. Artist)" → "Song"
 	t = t.replace(/\s*[([{]\s*(?:ft|feat|featuring|w\/|with)\.?\s+[^)\]}]*[)\]}]/gi, '');
 
-	// Remove unbracketed featuring credits: "Song feat. Artist" → "Song"
-	t = t.replace(/\s+(?:ft\.|feat\.?|featuring|ft(?=\s)|w\/)\s*(?!\s*$).*$/i, '');
+	// Remove unbracketed featuring and producer credits: "Song feat. Artist" →
+	// "Song". In "Artist ft. Other - Song" the credit ends at the dash.
+	t = t.replace(/\s+(?:ft\.|feat\.?|featuring|ft(?=\s)|w\/|prod\.)\s*(?!\s*$).*?(?=\s+-\s|$)/gi, '');
+
+	// Track numbers from compilation uploads: "06. Artist - Song"
+	t = t.replace(/^\s*\d{2}\.\s+/, '');
+
+	// Hearts would otherwise count as a number: "løve </3"
+	t = t.replace(/<\/?3/g, '');
 
 	// Remove pipe-separated noise segments: "Song | Official Audio"
 	// (only when the title actually has multiple segments)
@@ -132,13 +143,16 @@ function tokenize(s: string): Set<string> {
 
 /** Words and numbers that make two otherwise equal titles different recordings. */
 const VERSION_MARKER =
-	/^(?:remix|acoustic|live|instrumental|cover|demo|nightcore|slowed|sped|reimagined|orchestral|piano|unplugged|karaoke|\d+|ii|iii|iv|vi|vii|viii|ix)$/;
+	/^(?:remix|acoustic|live|instrumental|demo|nightcore|nitecore|slowed|slow|reverb|reverbed|sped|reimagined|orchestral|piano|unplugged|karaoke|\d+|ii|iii|iv|vi|vii|viii|ix)$/;
+
+const ROMAN: Record<string, string> = { ii: '2', iii: '3', iv: '4' };
 
 function versionMarkers(value: string): string {
 	// Unlike tokenize(), bracketed text counts here: "(Acoustic)" matters.
 	const words = normalizeText(value.replace(/\bremaster(?:ed)?(?:\s+\d{4})?|\b\d{4}\s+remaster(?:ed)?/gi, ''))
 		.split(' ')
-		.filter((word) => VERSION_MARKER.test(word));
+		.filter((word) => VERSION_MARKER.test(word))
+		.map((word) => ROMAN[word] ?? word);
 	return [...new Set(words)].sort().join(' ');
 }
 
@@ -178,17 +192,73 @@ function tokenScore(a: string, b: string): number {
 	return countCommon(small, large) / small.length;
 }
 
-/** Reject candidates that are clearly another song or version, whatever their
- * overall similarity: most of the track name must appear in the video title,
- * and both must carry the same version markers. */
+/** Split "Artist x Other - Song" into the credited artists and the song.
+ * Without a dash, the artists are unknown. */
+export function parseTitle(videoTitle: string): { artists: string[]; track: string } {
+	const cleaned = cleanTitle(videoTitle);
+	const dash = /\s+-\s*|\s*-\s+/.exec(cleaned);
+	if (!dash) return { artists: [], track: cleaned };
+
+	const credit = cleaned.slice(0, dash.index);
+	const names = credit.split(/\s+(?:x|&|and|ft\.?|feat\.?|w\/)\s+|\s*[,+]\s*/i);
+	return {
+		artists: [...new Set([...names, credit].map((name) => name.trim()).filter(Boolean))],
+		track: cleaned.slice(dash.index + dash[0].length),
+	};
+}
+
+/** Spellings uploaders swap: "cozyboy" for "cøzybøy", "u" for "you". */
+function foldSpelling(value: string): string {
+	return value.replace(/ø/g, 'o').replace(/\bu\b/g, 'you').replace(/ /g, '');
+}
+
+/** An artist name without the parts uploaders add or drop. */
+function artistKey(name: string): string {
+	const words = normalizeText(name).split(' ');
+	const core = words.filter((word) => !/^(?:lil|yung|the|archives?)$/.test(word));
+	return foldSpelling((core.length > 0 ? core : words).join(' '));
+}
+
+/** The same artist, allowing a different spelling such as "hamltn". */
+function sameArtist(a: string, b: string): boolean {
+	const x = artistKey(a);
+	const y = artistKey(b);
+	if (!x || !y) return false;
+	return x === y || (Math.min(x.length, y.length) >= 6 && levenshteinScore(x, y) >= 0.75);
+}
+
+/** A track name without bracketed text, credits or release suffixes. */
+function trackKey(name: string): string {
+	const base = cleanTitle(name)
+		.replace(/[([{【][^)\]}】]*[)\]}】]/g, ' ')
+		.replace(/\s+-\s+.*$/, '');
+	return foldSpelling(normalizeText(base).replace(/^the /, ''));
+}
+
+function sameTrack(a: string, b: string): boolean {
+	const x = trackKey(a);
+	const y = trackKey(b);
+	if (!x || !y) return x === y && normalizeText(a) === normalizeText(b);
+	return x === y || levenshteinScore(x, y) >= 0.85;
+}
+
+/** The candidate must be by a credited artist, have the same song name and
+ * carry the same version markers. A shared title alone is not enough: many
+ * artists have a song called "Falling". */
 function isCompatible(videoTitle: string, candidate: SpotifyCandidate): boolean {
 	const cleaned = cleanTitle(videoTitle);
-	const nameTokens = [...tokenize(candidate.name.replace(/\s+-\s+.*$/, ''))];
-	const titleTokens = [...tokenize(cleaned)];
-	if (nameTokens.length > 0 && countCommon(nameTokens, titleTokens) / nameTokens.length <= 0.5) {
-		return false;
+	const { artists, track } = parseTitle(videoTitle);
+	if (artists.length === 0) {
+		// No dash: the title has to name the artist somewhere.
+		const title = ` ${normalizeText(cleaned)} `;
+		if (!candidate.artists.some((artist) => title.includes(` ${normalizeText(artist)} `))) return false;
+		if (!title.includes(` ${normalizeText(candidate.name)} `)) return false;
+	} else {
+		if (!candidate.artists.some((artist) => artists.some((wanted) => sameArtist(wanted, artist)))) return false;
+		if (!sameTrack(track, candidate.name)) return false;
 	}
-	return versionMarkers(cleaned) === versionMarkers(cleanTitle(`${candidate.artists.join(' ')} - ${candidate.name}`));
+	// Compare song names only: artists such as "Two:22" have numbers too.
+	return versionMarkers(artists.length === 0 ? cleaned : track) === versionMarkers(cleanTitle(candidate.name));
 }
 
 /** Levenshtein distance normalized to 0..1 similarity. Small strings only. */
@@ -222,21 +292,16 @@ export function stringScore(videoTitle: string, candidate: SpotifyCandidate): nu
 }
 
 /**
- * Best-effort local match without AI. Returns the best candidate if its
- * score reaches the threshold, else null ("probably not on Spotify").
+ * Best-effort local match without AI. Returns the closest candidate with the
+ * right artist and song name, else null ("probably not on Spotify").
  */
-export function matchTrack(
-	videoTitle: string,
-	candidates: SpotifyCandidate[],
-	threshold = 0.65,
-): MatchResult | null {
+export function matchTrack(videoTitle: string, candidates: SpotifyCandidate[]): MatchResult | null {
 	let best: MatchResult | null = null;
 	for (const c of candidates) {
 		if (!isCompatible(videoTitle, c)) continue;
 		const score = stringScore(videoTitle, c);
 		if (!best || score > best.score) best = { track: c, score };
 	}
-	if (!best || best.score < threshold) return null;
 	return best;
 }
 

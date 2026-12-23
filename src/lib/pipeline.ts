@@ -11,8 +11,9 @@ import { fetchChannelVideos } from './fetch.ts';
 import {
 	buildTrackIdentityMap,
 	cleanTitle,
+	matchTrack,
 	normalizeText,
-	stringScore,
+	parseTitle,
 	trackIdentityKey,
 	type MatchResult,
 	type SpotifyCandidate,
@@ -30,7 +31,6 @@ import {
 
 export const DEFAULT_CHANNEL = 'UCXuqSBlHAE6Xw-yeJA0Tunw';
 const SEARCH_RESULT_LIMIT = 10; // Spotify's maximum since 2026
-const FALLBACK_TRIGGER_SCORE = 0.65;
 
 export interface RetrievalResult {
 	query: string;
@@ -42,13 +42,15 @@ export interface RetrievalResult {
 /** Build alternative Spotify queries for titles where a plain
  * dash-free query still doesn't find a plausible candidate. */
 export function searchQueryVariants(query: string): string[] {
-	const variants: string[] = [];
-	const match = /\s+[-–—]\s+/.exec(query);
-	if (!match) return variants;
+	const { artists, track } = parseTitle(query);
+	const title = track.replace(/[([{【][^)\]}】]*[)\]}】]/g, ' ').replace(/\s{2,}/g, ' ').trim();
+	if (artists.length === 0 || !title) return [];
 
-	const artist = query.slice(0, match.index).trim();
-	const title = query.slice(match.index + match[0].length).trim();
-	if (artist && title) variants.push(`artist:"${artist}" track:"${title}"`);
+	const artist = artists[0];
+	// The plain form helps when the title has extra text or several artists.
+	const plain = `${artist} ${title}`;
+	const variants = [`artist:"${artist}" track:"${title}"`];
+	if (plain !== searchQuery(query)) variants.push(plain);
 	return variants;
 }
 
@@ -63,7 +65,8 @@ export function searchQuery(videoTitle: string): string {
 }
 
 function hasPlausibleCandidate(videoTitle: string, candidates: SpotifyCandidate[]): boolean {
-	return candidates.some((candidate) => stringScore(videoTitle, candidate) >= FALLBACK_TRIGGER_SCORE);
+	// A same-named song by someone else must not stop the fallback searches.
+	return matchTrack(videoTitle, candidates) !== null;
 }
 
 /** Find an exact "artist title" match in the playlist before spending Spotify

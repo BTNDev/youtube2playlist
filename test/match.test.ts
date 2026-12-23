@@ -166,3 +166,48 @@ describe('matchWithClef', () => {
 		assert.equal((await matchWithClef(ai({ choice: '0' }), 'Artist - Song', candidates))?.track.uri, 'a');
 	});
 });
+
+describe('artist and title must both match', () => {
+	const one = (artist: string, name: string) => [{ uri: 'x', name, artists: [artist] }];
+
+	test('rejects a same-named song by another artist', () => {
+		for (const [video, artist, name] of [
+			['notahero x brecken - i watched the cars drive through me', 'The Cars', 'Drive'],
+			['hamilton - true love (prod. jody)', 'Roy Hamilton', 'True Love'],
+			['riensu - save me (p. gom jelly)', 'BTS', 'Save Me'],
+			['notahero - drugs and tattoos', 'BLONDE SUPPERMACY', 'DRUGS AND TATTOOS'],
+		]) {
+			assert.equal(matchTrack(video, one(artist, name)), null, video);
+		}
+	});
+
+	test('accepts the ways uploaders write the same artist and song', () => {
+		for (const [video, artist, name] of [
+			['hamilton - face it (prod. michaelwarren)', 'hamltn', 'face it'],
+			['skele - pain', 'Lil Skele', 'pain'],
+			['ℒund - Reckless', 'Lund', 'Reckless'],
+			['Rawska -Terrible Boyfriend', 'Rawska', 'Terrible Boyfriend'],
+			['11. Hammy - Off it [prod. Spacedtime]', 'hammy', 'Off it'],
+			['shinigami - hearts burst into fire (cover)', 'shinigami', 'Hearts Burst Into Fire'],
+			['cøzybøy - løve </3', 'cøzybøy', 'løve'],
+			['cozyboy - love is dying', 'cøzybøy', 'love is dying.'],
+			['Leo IV - handsome (AMV w/ Lyrics)', 'Leo IV', 'handsome'],
+			['Alec Benjamin - the boy in the bubble', 'Alec Benjamin', 'Boy In The Bubble'],
+			['sadeyes - about you', 'SADEYEZ', 'about u'],
+			['scraped x fats\'e - knee (pt. 3)', 'fats\'e', 'knee (pt. iii)'],
+		]) {
+			assert.ok(matchTrack(video, one(artist, name)), video);
+		}
+	});
+
+	test('does not read a number in an artist name as a version', () => {
+		const candidate = [{ uri: 'x', name: 'dying to know', artists: ['Andy Sanborn', 'Two:22'] }];
+		assert.ok(matchTrack('andy sanborn - dying to know [ft. two:22]', candidate));
+		assert.equal(matchTrack('andy sanborn - dying to know (nitecore)', candidate), null);
+	});
+
+	test('keeps the song name after a featuring credit on the artist side', () => {
+		assert.equal(cleanTitle('heavn ft  kurtains - butterfly brand'), 'heavn - butterfly brand');
+		assert.equal(cleanTitle('Artist - Song prod. someone'), 'Artist - Song');
+	});
+});
