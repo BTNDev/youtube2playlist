@@ -16,13 +16,18 @@
     "debug:match": "tsx --env-file=.env scripts/debug-match.ts",
     "local": "tsx --env-file=.env scripts/run-local.ts",
     "worker:dev": "wrangler dev",
-    "worker:deploy": "wrangler deploy"
+    "worker:deploy": "wrangler deploy",
+    "deploy": "cf deploy",
+    "dev": "cf dev",
+    "build": "cf build",
+    "cf-typegen": "cf workers types"
   },
   "author": "",
   "license": "ISC",
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
     "@types/node": "^22.20.8",
+    "cf": "^1.4.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "wrangler": "^4.176.2"
